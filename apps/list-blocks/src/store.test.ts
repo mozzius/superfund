@@ -90,3 +90,18 @@ test("parseListRef accepts URIs and web links", () => {
   assert.equal(parseListRef("https://bsky.app/profile/alice.test/post/aaa"), undefined);
   assert.equal(parseListRef("hello"), undefined);
 });
+
+test("estimate gives percent and an ETA against a moving tip", async () => {
+  const { estimate } = await import("./progress.ts");
+  const t0 = 1_000_000;
+  // Cursor gains 1,000 seq/s; tip grows 100 seq/s.
+  const cursor = [{ at: t0, seq: 0 }, { at: t0 + 60_000, seq: 60_000 }];
+  const tip = [{ at: t0, seq: 1_000_000 }, { at: t0 + 60_000, seq: 1_006_000 }];
+  const e = estimate(cursor, tip, t0 + 60_000);
+  assert.equal(e.cursorRate, 1000);
+  assert.ok(Math.abs(e.percent! - (60_000 / 1_006_000) * 100) < 1e-9);
+  // (1,006,000 - 60,000) / (1000 - 100) seconds.
+  assert.equal(e.etaAt, t0 + 60_000 + (946_000 / 900) * 1000);
+  // No rate yet: no ETA.
+  assert.equal(estimate([cursor[0]!], tip, t0).etaAt, null);
+});

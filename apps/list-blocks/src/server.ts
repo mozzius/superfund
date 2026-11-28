@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AppView } from "./appview.ts";
 import { parseListRef } from "./fold.ts";
 import type { IngestStats } from "./ingest.ts";
+import type { Progress } from "./progress.ts";
 import type { ListBlockStore, ListMeta } from "./store.ts";
 
 const html = readFileSync(new URL("./lists.html", import.meta.url), "utf8");
@@ -22,6 +23,7 @@ export function createListsServer(opts: {
   store: ListBlockStore;
   appview: AppView;
   stats: IngestStats;
+  progress: () => Progress;
   apiKey?: string;
 }): Server {
   const { store, appview, stats } = opts;
@@ -67,6 +69,7 @@ export function createListsServer(opts: {
       eventTime: eventTime ?? null,
       /** Seconds behind real time; the backfill is done once this is small. */
       lagSeconds: eventTime ? Math.max(0, Math.round((Date.now() - Date.parse(eventTime)) / 1000)) : null,
+      progress: opts.progress(),
       ingest: stats,
     };
   };

@@ -5,6 +5,7 @@
  */
 import { AppView } from "./appview.ts";
 import { startIngest } from "./ingest.ts";
+import { trackProgress } from "./progress.ts";
 import { createListsServer } from "./server.ts";
 import { ListBlockStore } from "./store.ts";
 
@@ -23,11 +24,13 @@ console.log(`store ready path=${dbPath} cursor=${store.cursor() ?? "none"}`);
 
 const abort = new AbortController();
 const stats = startIngest({ store, service, apiKey, signal: abort.signal });
+const progress = trackProgress({ service, cursor: () => store.cursor(), signal: abort.signal });
 
 const server = createListsServer({
   store,
   appview: new AppView(process.env.APPVIEW_URL ?? "https://public.api.bsky.app", 5),
   stats,
+  progress,
   apiKey: process.env.INTERNAL_API_KEY || undefined,
 });
 // "::" so Railway's private (IPv6) network can reach it.
@@ -35,10 +38,12 @@ server.listen(port, process.env.HOST ?? "::", () => console.log(`list-blocks lis
 
 const heartbeat = setInterval(() => {
   const mem = process.memoryUsage();
+  const p = progress();
   console.log(
     `[heartbeat] rss=${(mem.rss / 1048576).toFixed(0)}MB events=${stats.events} puts=${stats.puts} ` +
       `deletes=${stats.deletes} drops=${stats.accountDrops} seq=${store.cursor() ?? 0} ` +
-      `at=${store.lastEventTime() ?? "-"}`,
+      `at=${store.lastEventTime() ?? "-"} tip=${p.tipSeq ?? "-"} pct=${p.percent ?? "-"} ` +
+      `rate=${p.seqPerSecond ?? "-"}/s eta=${p.etaAt ?? "-"}`,
   );
 }, 60_000);
 heartbeat.unref();

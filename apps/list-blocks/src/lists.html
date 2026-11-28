@@ -43,6 +43,13 @@
   .tile .value { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
   .tile .note { color: var(--ink-2); font-size: 12px; }
   @media (max-width: 640px) { .tiles { grid-template-columns: 1fr; } }
+  .progress[hidden] { display: none; }
+  .progress-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .progress-head .pct { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .progress-track { height: 10px; background: var(--grid); border-radius: 5px; overflow: hidden; margin: 10px 0 8px; }
+  .progress-track span { display: block; height: 100%; width: 0; background: var(--s1); border-radius: 5px; transition: width 0.6s ease; }
+  .progress-facts { display: flex; gap: 6px 20px; flex-wrap: wrap; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .progress-facts b { color: var(--ink); font-weight: 600; }
   form { display: flex; gap: 8px; }
   input[type=text] { flex: 1; min-width: 0; font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--grid); background: var(--page); color: var(--ink); }
   button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 0; background: var(--ink); color: var(--surface); cursor: pointer; }
@@ -84,6 +91,19 @@
     <div class="card tile"><div class="label">Lists with subscribers</div><div class="value" id="t-lists">–</div></div>
     <div class="card tile"><div class="label">Subscriptions</div><div class="value" id="t-subs">–</div><div class="note">distinct account × list pairs</div></div>
     <div class="card tile"><div class="label">Backfill</div><div class="value" id="t-sync">–</div><div class="note" id="t-sync-note"></div></div>
+  </section>
+
+  <section class="card progress" id="progress" hidden>
+    <div class="progress-head">
+      <h2>Backfill progress</h2>
+      <div class="pct" id="p-pct">–</div>
+    </div>
+    <div class="progress-track" role="progressbar" aria-label="Backfill progress" aria-valuemin="0" aria-valuemax="100" id="p-bar"><span id="p-fill"></span></div>
+    <div class="progress-facts">
+      <span>Seq <b id="p-cursor">–</b> of <b id="p-tip">–</b></span>
+      <span>Rate <b id="p-rate">–</b></span>
+      <span>Done <b id="p-eta">–</b></span>
+    </div>
   </section>
 
   <section class="card">
@@ -143,7 +163,40 @@ function byline(uri, meta) {
   return el("div", { class: "meta", text: `by ${who}${items}` });
 }
 
+function fmtSeq(n) {
+  if (n == null) return "–";
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+  return fmt(n);
+}
+
+function fmtEta(iso) {
+  if (!iso) return "estimating…";
+  const ms = Date.parse(iso) - Date.now();
+  if (ms < 60_000) return "any moment";
+  const h = Math.floor(ms / 3_600_000), m = Math.round((ms % 3_600_000) / 60_000);
+  const left = h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${m}m` : `${m}m`;
+  const at = new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+  return `in ~${left} (${at})`;
+}
+
+function renderProgress(s) {
+  const p = s.progress;
+  const live = s.lagSeconds !== null && s.lagSeconds < 300;
+  $("progress").hidden = live || !p;
+  if (live || !p) return;
+  const pct = p.percent ?? 0;
+  $("p-pct").textContent = p.percent == null ? "–" : (pct < 10 ? pct.toFixed(2) : pct.toFixed(1)) + "%";
+  $("p-fill").style.width = Math.max(pct, 0.5) + "%";
+  $("p-bar").setAttribute("aria-valuenow", pct.toFixed(1));
+  $("p-cursor").textContent = fmtSeq(p.cursor);
+  $("p-tip").textContent = p.tipSeq == null ? "checking…" : fmtSeq(p.tipSeq);
+  $("p-rate").textContent = p.seqPerSecond == null ? "measuring…" : fmtSeq(p.seqPerSecond) + " seq/s";
+  $("p-eta").textContent = fmtEta(p.etaAt);
+}
+
 function renderStatus(s) {
+  renderProgress(s);
   $("t-lists").textContent = fmt(s.lists);
   $("t-subs").textContent = fmt(s.subscriptions);
   if (!s.eventTime) {
@@ -224,8 +277,16 @@ if (initial) {
   $("lookup-input").value = initial;
   lookup(initial);
 }
+async function loadStatus() {
+  try {
+    const res = await fetch("/lists/status.json");
+    if (res.ok) renderStatus(await res.json());
+  } catch {}
+}
+
 loadTop();
 setInterval(loadTop, 60_000);
+setInterval(loadStatus, 15_000);
 </script>
 </body>
 </html>

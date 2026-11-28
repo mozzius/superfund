@@ -79,11 +79,11 @@ for (const target of FOLLOWER_OF_LABELS) {
  * Definitions created by hand (skyware-setup) whose English description we
  * manage here. Only the description changes; severity, blurs etc. are kept.
  */
-const MALFORMED =
-  "This post has malformed metadata, indicative of a shoddily implemented client or bot";
 const DESCRIPTION_OVERRIDES: Record<string, string> = {
-  "fucked-up-replyref": MALFORMED,
-  "doesnt-know-how-replyrefs-work": MALFORMED,
+  "fucked-up-replyref":
+    "This post has malformed metadata, indicative of a shoddily implemented client or bot",
+  "doesnt-know-how-replyrefs-work":
+    "Has posted with malformed metadata within the last 30 days, indicative of a shoddily implemented client or bot",
 };
 
 const withDescription = (d: LabelValueDefinition): LabelValueDefinition => {

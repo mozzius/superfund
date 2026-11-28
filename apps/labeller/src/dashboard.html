@@ -84,8 +84,13 @@
   .section-head h3 { margin: 0; font-size: 13px; font-weight: 650; letter-spacing: 0.02em; text-transform: uppercase; color: var(--ink-2); }
 
   /* Hero & tiles */
-  .hero .value { font-size: 52px; font-weight: 650; line-height: 1.05; letter-spacing: -0.02em; margin-top: 6px; }
-  .hero .note { color: var(--ink-2); font-size: 13px; margin-top: 6px; }
+  .feature { padding: 22px 24px; }
+  .feature-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+  .feature-head h2 { font-size: 17px; }
+  .hero { text-align: right; }
+  .hero .value { font-size: 52px; font-weight: 650; line-height: 1; letter-spacing: -0.02em; }
+  .hero .note { color: var(--ink-2); font-size: 13px; margin-top: 4px; }
+  @media (max-width: 600px) { .hero { text-align: left; } }
   .tile .label { color: var(--ink-2); font-size: 12.5px; }
   .tile .value { font-size: 26px; font-weight: 650; margin-top: 2px; letter-spacing: -0.01em; }
   .tile .note { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
@@ -186,30 +191,36 @@
   </header>
 
   <div class="grid">
-    <div class="card hero span-6">
-      <div class="tile label" style="color:var(--ink-2);font-size:13px">Labels emitted, last 30 days</div>
-      <div class="value" id="hero">–</div>
-      <div class="note" id="hero-note"></div>
-    </div>
-    <div class="card tile span-3" id="tile-takedowns">
-      <div class="label">Takedowns seen, last 7 days</div><div class="value">–</div><div class="note"></div>
-    </div>
-    <div class="card tile span-3" id="tile-flagged">
-      <div class="label">Accounts with a takedown label</div><div class="value">–</div><div class="note"></div>
-    </div>
-
-    <div class="card span-12">
-      <h2>Labels emitted per day</h2>
-      <div class="desc">Every label event the labeler signed, by label family (UTC days, includes daily refreshes of expiring labels)</div>
+    <div class="card span-12 feature">
+      <div class="feature-head">
+        <div>
+          <h2>Labels emitted per day</h2>
+          <div class="desc">Every label event the labeler signed, by label family (UTC days, includes daily refreshes of expiring labels)</div>
+        </div>
+        <div class="hero">
+          <div class="value" id="hero">–</div>
+          <div class="note">labels in the last 30 days</div>
+        </div>
+      </div>
       <div class="legend" id="labels-legend"></div>
       <div class="chart" id="labels-chart"></div>
       <details class="table-view" id="labels-table"><summary>Show table</summary><div class="scroll"></div></details>
     </div>
 
+    <div class="card tile span-4" id="tile-alltime">
+      <div class="label">Label events, all-time</div><div class="value">–</div><div class="note">since the labeler started</div>
+    </div>
+    <div class="card tile span-4" id="tile-takedowns">
+      <div class="label">Takedowns seen, last 24 hours</div><div class="value">–</div><div class="note"></div>
+    </div>
+    <div class="card tile span-4" id="tile-flagged">
+      <div class="label">Accounts with a takedown label</div><div class="value">–</div><div class="note"></div>
+    </div>
+
     <section class="section-head"><h3>Takedown audit</h3></section>
     <div class="card span-8">
       <h2>Pipeline activity</h2>
-      <div class="desc">Per hour, last 7 days: distinct takedowns spotted (firehose + Bluesky mod labels) and accounts audited</div>
+      <div class="desc" id="pipeline-desc">Per hour: distinct takedowns spotted (firehose + Bluesky mod labels) and accounts audited</div>
       <div class="legend" id="pipeline-legend"></div>
       <div class="chart" id="pipeline-chart"></div>
       <details class="table-view" id="pipeline-table"><summary>Show table</summary><div class="scroll"></div></details>
@@ -424,12 +435,20 @@ function lineChart(container, { xs, xLabel, series, height = 220 }) {
     yAxis(svg, { left: m.left, right: m.right, top: m.top, height: h, max, step, width });
     const X = (i) => m.left + (xs.length > 1 ? (i / (xs.length - 1)) * w : w / 2);
     const Y = (v) => m.top + h - (v / max) * h;
-    // Day ticks at UTC midnight, skipping any that would crowd the last one.
+    // Long spans tick at UTC midnight; short ones every few local hours.
+    // Ticks are skipped when they'd crowd the previous one.
+    const spanHours = (xs[xs.length - 1] - xs[0]) / HOUR;
+    const everyHours = spanHours <= 12 ? 3 : 6;
     let lastTick = -Infinity;
     xs.forEach((t, i) => {
       const x = X(i);
-      if (new Date(t).getUTCHours() === 0 && x > m.left + 20 && x < width - m.right - 20 && x - lastTick >= 64) {
-        svg.append(el("svg:text", { x, y: height - 8, "text-anchor": "middle", text: dayLabel(t) }));
+      const d = new Date(t);
+      const isTick = spanHours > 48 ? d.getUTCHours() === 0 : d.getHours() % everyHours === 0;
+      if (isTick && x > m.left + 20 && x < width - m.right - 20 && x - lastTick >= 64) {
+        const text = spanHours > 48 ? dayLabel(t)
+          : d.getHours() === 0 ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+          : d.toLocaleTimeString(undefined, { hour: "numeric" });
+        svg.append(el("svg:text", { x, y: height - 8, "text-anchor": "middle", text }));
         lastTick = x;
       }
     });
@@ -586,12 +605,20 @@ async function profile(actor) {
   } catch { return null; }
 }
 
-function hourlySeries(history, days) {
+// Hourly points for the last `hours` complete hours, starting no earlier than the
+// first hour with data (tracking may have begun recently) and showing at
+// least 6 hours so a fresh deploy still draws a line.
+function hourlySeries(history, hours) {
   const byHour = new Map(history.map((h) => [Date.parse(h.hour), h]));
-  const end = Math.floor(Date.now() / HOUR) * HOUR;
+  // End at the last complete hour; the current one is still filling up.
+  const end = Math.floor(Date.now() / HOUR) * HOUR - HOUR;
+  const firstData = Math.min(...byHour.keys());
+  const start = Math.min(end - 5 * HOUR, Math.max(end - (hours - 1) * HOUR, Number.isFinite(firstData) ? firstData : end));
   const xs = [];
-  for (let t = end - (days * 24 - 1) * HOUR; t <= end; t += HOUR) xs.push(t);
-  return { xs, get: (key) => xs.map((t) => Number(byHour.get(t)?.[key] ?? 0)) };
+  for (let t = start; t <= end; t += HOUR) xs.push(t);
+  const span = xs.length;
+  const label = span >= 48 && span % 24 === 0 ? "last " + span / 24 + " days" : "last " + span + " hours";
+  return { xs, label, get: (key) => xs.map((t) => Number(byHour.get(t)?.[key] ?? 0)) };
 }
 
 // ---------- Sections ----------
@@ -599,7 +626,7 @@ function renderLabels(stats) {
   const fam = stats.families.map((f, i) => ({ ...f, color: SERIES[i] }));
   const total = stats.perDay.reduce((a, d) => a + Object.values(d.emitted).reduce((x, y) => x + y, 0), 0);
   $("hero").textContent = fmt.format(total);
-  $("hero-note").textContent = fmt.format(stats.allTime) + " label events all-time";
+  $("tile-alltime").querySelector(".value").textContent = fmt.format(stats.allTime);
   legend($("labels-legend"), fam);
   stackedColumns($("labels-chart"), {
     cats: stats.perDay,
@@ -607,6 +634,7 @@ function renderLabels(stats) {
     series: fam,
     value: (d, k) => d.emitted[k] ?? 0,
     extra: (d) => (d.removed ? [{ name: "Removed (not shown)", value: fmt.format(d.removed) }] : []),
+    height: 300,
   });
   tableView($("labels-table"), ["Day", ...fam.map((f) => f.name), "Removed"],
     [...stats.perDay].reverse().map((d) => [d.day, ...fam.map((f) => fmt.format(d.emitted[f.key] ?? 0)), fmt.format(d.removed)]));
@@ -647,7 +675,7 @@ async function renderListifications(audit) {
     meter("Followers labelled", t.labelled, followers),
     t.list ? meter("Labelled users on the mod list", t.list.listed, t.labelled) : null);
 
-  const { xs, get } = hourlySeries(audit.history ?? [], 7);
+  const { xs, label: span, get } = hourlySeries(audit.history ?? [], 7 * 24);
   const series = [
     { name: "Labels added", color: SERIES[0], values: get("followerLabelled") },
     { name: "List items added", color: SERIES[1], values: get("listCreated") },
@@ -657,15 +685,17 @@ async function renderListifications(audit) {
   legend(legendBox, series, "line");
   const table = el("details", { class: "table-view" }, el("summary", { text: "Show table" }), el("div", { class: "scroll" }));
   box.replaceChildren(head, facts, meters,
-    el("div", { class: "desc", style: "margin:18px 0 0", text: "Per hour, last 7 days" }), legendBox, chartBox, table);
+    el("div", { class: "desc", style: "margin:18px 0 0", text: "Per hour, " + span }), legendBox, chartBox, table);
   lineChart(chartBox, { xs, xLabel: hourLabel, series, height: 180 });
   tableView(table, ["Hour", ...series.map((s) => s.name)],
     xs.map((x, i) => [hourLabel(x), ...series.map((s) => fmt.format(s.values[i]))]).reverse().filter((r) => r.slice(1).some((v) => v !== "0")));
 }
 
 function renderAudit(audit) {
-  const { xs, get } = hourlySeries(audit.history ?? [], 7);
+  const { xs, label: span, get } = hourlySeries(audit.history ?? [], 24);
   const takedowns = get("takedowns"), audited = get("evaluated");
+  $("pipeline-desc").textContent =
+    "Per hour, " + span + ": distinct takedowns spotted (firehose + Bluesky mod labels) and accounts audited";
   const tile = $("tile-takedowns");
   tile.querySelector(".value").textContent = fmt.format(takedowns.reduce((a, b) => a + b, 0));
   tile.querySelector(".note").textContent = fmt.format(audited.reduce((a, b) => a + b, 0)) + " accounts audited";

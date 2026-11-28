@@ -11,10 +11,16 @@
  * their follows.
  */
 import { Jetstream } from "@skyware/jetstream";
-import { createLabellerClient, TAKEDOWN_LABEL_FAMILIES, type AuditDirection } from "labeller-client";
+import {
+  createLabellerClient,
+  FOLLOWER_OF_LABELS,
+  TAKEDOWN_LABEL_FAMILIES,
+  type AuditDirection,
+} from "labeller-client";
 import { evaluateAccount, TAKEDOWN_STATUSES, type AuditDeps } from "./audit.ts";
 import { loadConfig } from "./config.ts";
 import { createDataServer } from "./data-server.ts";
+import { FollowerLabeller, FollowerLabelStore } from "./follower-labels.ts";
 import {
   isAccountTakedownLabel,
   isExpired,
@@ -23,10 +29,13 @@ import {
 } from "./mod-labels.ts";
 import {
   fetchFollowerSample,
+  fetchFollowersPage,
+  fetchFollowsActor,
   fetchFollowsSample,
   fetchModTakedowns,
   fetchRepoStatus,
   fetchVisibleProfiles,
+  RateLimiter,
   requestStats,
 } from "./sources.ts";
 import { AuditStore, type TakedownQueueResult } from "./store.ts";
@@ -71,6 +80,27 @@ const deps: AuditDeps = {
   },
 };
 
+// --- "Follows X" labels (e.g. listifications-user).
+
+const followerLabelStore = new FollowerLabelStore(config.dbPath);
+const labelWrites = new RateLimiter(config.followerLabelRps);
+const followerLabeller = new FollowerLabeller(
+  followerLabelStore,
+  FOLLOWER_OF_LABELS,
+  {
+    followersPage: (subject, cursor) => fetchFollowersPage(config.appview, subject, cursor),
+    checkFollows: (subject, dids) => fetchFollowsActor(config.appview, subject, dids),
+    setLabel: async (did, val, on) => {
+      await labelWrites.take();
+      await labeller.createLabels({
+        subject: { uri: did },
+        ...(on ? { create: [val] } : { negate: [val] }),
+      });
+    },
+  },
+  { resyncMs: config.followerResyncMs, checkDelayMs: config.followerCheckDelayMs },
+);
+
 const makeStats = () => ({
   accountEvents: 0,
   /** Takedowns/suspensions reported by the firehose. */
@@ -103,8 +133,8 @@ function countQueued(result: TakedownQueueResult) {
   if (result === "dropped") stats.takedownsDropped++;
 }
 
-// --- Jetstream: only #account events matter. Jetstream always sends those;
-// the wanted collection is just a near-silent one so we don't get every record.
+// --- Jetstream: #account events (always sent, whatever the collections) feed
+// takedown discovery; follow records keep the "follows X" labels in sync.
 
 const MOD_LABELS_CURSOR_KEY = "mod_labels_cursor";
 let latestCursor = store.loadCursor();
@@ -128,7 +158,7 @@ cursorFlush.unref();
 
 function connect() {
   const jetstream = new Jetstream({
-    wantedCollections: ["app.bsky.labeler.service"],
+    wantedCollections: ["app.bsky.graph.follow"],
     endpoint: process.env.JETSTREAM_ENDPOINT,
     cursor: latestCursor,
   });
@@ -166,6 +196,26 @@ function connect() {
     } catch (err) {
       console.error("[account] failed to record status", err);
     }
+  });
+
+  jetstream.onCreate("app.bsky.graph.follow", (event) => {
+    if (retired) return;
+    lastEventAt = Date.now();
+    latestCursor = event.time_us;
+    const subject = (event.commit.record as { subject?: unknown }).subject;
+    if (!followerLabeller.isTarget(subject)) return;
+    followerLabeller
+      .onFollow(event.did, event.commit.rkey, subject)
+      .catch((err) => console.error(`[follower-labels] follow failed did=${event.did}`, err));
+  });
+
+  jetstream.onDelete("app.bsky.graph.follow", (event) => {
+    if (retired) return;
+    lastEventAt = Date.now();
+    latestCursor = event.time_us;
+    followerLabeller
+      .onUnfollow(event.did, event.commit.rkey)
+      .catch((err) => console.error(`[follower-labels] unfollow failed did=${event.did}`, err));
   });
 
   jetstream.on("identity", (event) => {
@@ -300,6 +350,34 @@ async function auditWorker(id: number) {
   }
 }
 
+// --- "Follows X" backfill and still-follows checks, both slow.
+
+async function followerBackfillWorker() {
+  while (!stopping) {
+    let worked = false;
+    try {
+      worked = await followerLabeller.backfillStep();
+    } catch (err) {
+      stats.errors++;
+      console.error("[follower-labels] backfill page failed", err);
+    }
+    await sleep(worked ? config.followerPageMs : 60_000);
+  }
+}
+
+async function followerCheckWorker() {
+  while (!stopping) {
+    let worked = false;
+    try {
+      worked = await followerLabeller.checkStep();
+    } catch (err) {
+      stats.errors++;
+      console.error("[follower-labels] check failed", err);
+    }
+    if (!worked) await sleep(10_000);
+  }
+}
+
 // --- Housekeeping.
 
 const STATS_MS = 60_000;
@@ -326,6 +404,17 @@ const heartbeat = setInterval(() => {
       `retries=${requestStats.retries} rss=${(mem.rss / 1048576).toFixed(1)}MB ` +
       `uptimeSec=${Math.round(process.uptime())}`,
   );
+  const f = followerLabeller.stats;
+  followerLabeller.stats = { labelled: 0, unlabelled: 0, pages: 0, checks: 0 };
+  for (const target of FOLLOWER_OF_LABELS) {
+    const c = followerLabelStore.counts(target.subject);
+    const b = followerLabelStore.getBackfill(target.subject);
+    console.log(
+      `[follower-labels 60s] ${target.val} labelled+=${f.labelled} unlabelled+=${f.unlabelled} ` +
+        `pages=${f.pages} checks=${f.checks} totalLabelled=${c.labelled} ` +
+        `pendingChecks=${c.pendingChecks} pass=${b.pass} ${b.inProgress ? "backfilling" : "idle"}`,
+    );
+  }
 }, STATS_MS);
 heartbeat.unref();
 
@@ -356,6 +445,7 @@ const shutdown = () => {
   dataServer.close();
   flushCursors();
   store.close();
+  followerLabelStore.close();
   process.exit(0);
 };
 process.on("SIGTERM", shutdown);
@@ -368,4 +458,6 @@ dataServer.listen(port, "::", () => console.log(`data server listening on :${por
 connect();
 startModLabelStream();
 void fanOutWorker();
+void followerBackfillWorker();
+void followerCheckWorker();
 for (let i = 0; i < config.concurrency; i++) void auditWorker(i);

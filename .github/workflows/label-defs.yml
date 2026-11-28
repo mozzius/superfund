@@ -1,0 +1,52 @@
+# Declares the labeler's label definitions (apps/labeller/scripts/add-label-defs.ts)
+# on the labeler account's app.bsky.labeler.service record. Runs on pushes to
+# main that change the definitions; the script is a no-op when the record is
+# already up to date, so a manual run is always safe.
+#
+# Secrets: LABELER_IDENTIFIER (the labeler's handle or DID) and
+# LABELER_PASSWORD (an app password). Optional repo variable LABELER_PDS if
+# the account isn't on bsky.social.
+name: Label definitions
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/labeller-client/src/labels.ts"
+      - "apps/labeller/scripts/add-label-defs.ts"
+      - ".github/workflows/label-defs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: label-defs
+  cancel-in-progress: false
+
+jobs:
+  declare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Declare label definitions
+        env:
+          LABELER_IDENTIFIER: ${{ secrets.LABELER_IDENTIFIER }}
+          LABELER_PASSWORD: ${{ secrets.LABELER_PASSWORD }}
+          LABELER_PDS: ${{ vars.LABELER_PDS }}
+        run: |
+          set -o pipefail
+          if [ -z "$LABELER_IDENTIFIER" ] || [ -z "$LABELER_PASSWORD" ]; then
+            echo "::error::Set the LABELER_IDENTIFIER and LABELER_PASSWORD repository secrets."
+            exit 1
+          fi
+          [ -n "$LABELER_PDS" ] || unset LABELER_PDS
+          pnpm -F labeller label-defs | tee out.txt
+          { echo '### Label definitions'; echo '```'; cat out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

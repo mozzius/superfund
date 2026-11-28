@@ -81,6 +81,32 @@ export class FollowerLabelStore {
       ) WITHOUT ROWID;
     `);
 
+    // List mirroring (added later; migrate older databases in place).
+    const cols = new Set(
+      (this.#db.prepare("PRAGMA table_info(target_followers)").all() as { name: string }[]).map(
+        (c) => c.name,
+      ),
+    );
+    if (!cols.has("list_rkey")) this.#db.exec("ALTER TABLE target_followers ADD COLUMN list_rkey TEXT");
+    if (!cols.has("list_seen_pass")) {
+      this.#db.exec(
+        "ALTER TABLE target_followers ADD COLUMN list_seen_pass INTEGER NOT NULL DEFAULT 0",
+      );
+    }
+    this.#db.exec(`
+      CREATE INDEX IF NOT EXISTS target_followers_list_add
+        ON target_followers (subject) WHERE labelled = 1 AND list_rkey IS NULL;
+      CREATE INDEX IF NOT EXISTS target_followers_list_remove
+        ON target_followers (subject) WHERE labelled = 0 AND list_rkey IS NOT NULL;
+
+      -- Duplicate list items for an account we already have one for.
+      CREATE TABLE IF NOT EXISTS target_list_extras (
+        subject TEXT NOT NULL,
+        rkey TEXT NOT NULL,
+        PRIMARY KEY (subject, rkey)
+      ) WITHOUT ROWID;
+    `);
+
     // rkey: keep the known one unless a new one is given.
     this.#upsertFollower = this.#db.prepare(`
       INSERT INTO target_followers (subject, did, rkey, seen_pass) VALUES (?, ?, ?, ?)
@@ -186,6 +212,102 @@ export class FollowerLabelStore {
     return {
       labelled: Number((this.#countLabelled.get(subject) as { n: number }).n),
       pendingChecks: Number((this.#countPendingChecks.get(subject) as { n: number }).n),
+    };
+  }
+
+  // --- List mirroring.
+
+  /** Labelled followers that don't have a list item yet. */
+  listAdds(subject: string, limit: number): string[] {
+    return (
+      this.#db
+        .prepare(
+          "SELECT did FROM target_followers WHERE subject = ? AND labelled = 1 AND list_rkey IS NULL LIMIT ?",
+        )
+        .all(subject, limit) as { did: string }[]
+    ).map((r) => r.did);
+  }
+
+  /** List items to delete: no-longer-labelled accounts, then duplicates. */
+  listRemovals(subject: string, limit: number): { did: string | null; rkey: string }[] {
+    const stale = this.#db
+      .prepare(
+        "SELECT did, list_rkey AS rkey FROM target_followers WHERE subject = ? AND labelled = 0 AND list_rkey IS NOT NULL LIMIT ?",
+      )
+      .all(subject, limit) as { did: string; rkey: string }[];
+    if (stale.length >= limit) return stale;
+    const extras = this.#db
+      .prepare("SELECT rkey FROM target_list_extras WHERE subject = ? LIMIT ?")
+      .all(subject, limit - stale.length) as { rkey: string }[];
+    return [...stale, ...extras.map((e) => ({ did: null, rkey: e.rkey }))];
+  }
+
+  /** We created (rkey) or deleted (null) an account's list item. */
+  setListItem(subject: string, did: string, rkey: string | null, seenPass: number): void {
+    this.#db
+      .prepare(
+        "UPDATE target_followers SET list_rkey = ?, list_seen_pass = MAX(list_seen_pass, ?) WHERE subject = ? AND did = ?",
+      )
+      .run(rkey, seenPass, subject, did);
+  }
+
+  removeListExtra(subject: string, rkey: string): void {
+    this.#db.prepare("DELETE FROM target_list_extras WHERE subject = ? AND rkey = ?").run(subject, rkey);
+  }
+
+  /** An item found on the list during an import walk. */
+  recordListItem(subject: string, did: string, rkey: string, pass: number): void {
+    const row = this.#db
+      .prepare("SELECT list_rkey FROM target_followers WHERE subject = ? AND did = ?")
+      .get(subject, did) as { list_rkey: string | null } | undefined;
+    if (!row) {
+      // On the list but not a follower we know of: track it so it gets removed.
+      this.#db
+        .prepare(
+          "INSERT INTO target_followers (subject, did, labelled, list_rkey, list_seen_pass) VALUES (?, ?, 0, ?, ?)",
+        )
+        .run(subject, did, rkey, pass);
+    } else if (row.list_rkey === null || row.list_rkey === rkey) {
+      this.setListItem(subject, did, rkey, pass);
+    } else {
+      // Already has a different item: keep ours, delete this one.
+      this.#db
+        .prepare("UPDATE target_followers SET list_seen_pass = MAX(list_seen_pass, ?) WHERE subject = ? AND did = ?")
+        .run(pass, subject, did);
+      this.#db
+        .prepare("INSERT OR IGNORE INTO target_list_extras (subject, rkey) VALUES (?, ?)")
+        .run(subject, rkey);
+    }
+  }
+
+  /** After a full import walk: items we thought existed but weren't listed are gone. */
+  finishListImport(subject: string, pass: number): number {
+    return Number(
+      this.#db
+        .prepare(
+          "UPDATE target_followers SET list_rkey = NULL WHERE subject = ? AND list_rkey IS NOT NULL AND list_seen_pass < ?",
+        )
+        .run(subject, pass).changes,
+    );
+  }
+
+  getListImport(subject: string): BackfillState {
+    const row = this.#selectMeta.get(`listimport:${subject}`) as { value: string } | undefined;
+    return row ? (JSON.parse(row.value) as BackfillState) : { pass: 0, inProgress: false };
+  }
+
+  saveListImport(subject: string, state: BackfillState): void {
+    this.#upsertMeta.run(`listimport:${subject}`, JSON.stringify(state));
+  }
+
+  listCounts(subject: string): { listed: number; toAdd: number; toRemove: number } {
+    const n = (sql: string) => Number((this.#db.prepare(sql).get(subject) as { n: number }).n);
+    return {
+      listed: n("SELECT COUNT(*) AS n FROM target_followers WHERE subject = ? AND list_rkey IS NOT NULL"),
+      toAdd: n("SELECT COUNT(*) AS n FROM target_followers WHERE subject = ? AND labelled = 1 AND list_rkey IS NULL"),
+      toRemove:
+        n("SELECT COUNT(*) AS n FROM target_followers WHERE subject = ? AND labelled = 0 AND list_rkey IS NOT NULL") +
+        n("SELECT COUNT(*) AS n FROM target_list_extras WHERE subject = ?"),
     };
   }
 

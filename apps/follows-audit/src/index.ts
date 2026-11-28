@@ -21,6 +21,8 @@ import { evaluateAccount, TAKEDOWN_STATUSES, type AuditDeps } from "./audit.ts";
 import { loadConfig } from "./config.ts";
 import { createDataServer } from "./data-server.ts";
 import { FollowerLabeller, FollowerLabelStore } from "./follower-labels.ts";
+import { FollowerListSyncer, POINTS, type ListItemRecord } from "./follower-list.ts";
+import { PdsSession, RateLimitedError } from "./pds-session.ts";
 import {
   isAccountTakedownLabel,
   isExpired,
@@ -100,6 +102,63 @@ const followerLabeller = new FollowerLabeller(
   },
   { resyncMs: config.followerResyncMs, checkDelayMs: config.followerCheckDelayMs },
 );
+
+// Lists mirroring those labels, written as the labeler account.
+const labelerSession =
+  config.labelerIdentifier && config.labelerPassword
+    ? new PdsSession({
+        identifier: config.labelerIdentifier,
+        password: config.labelerPassword,
+        entryway: config.labelerEntryway,
+      })
+    : undefined;
+const followerListSyncer = labelerSession
+  ? new FollowerListSyncer(
+      followerLabelStore,
+      FOLLOWER_OF_LABELS,
+      {
+        listItemsPage: async (cursor) => {
+          const data = await labelerSession.get<{
+            records?: { uri: string; value?: { list?: unknown; subject?: unknown } }[];
+            cursor?: string;
+          }>("com.atproto.repo.listRecords", {
+            repo: await labelerSession.did(),
+            collection: "app.bsky.graph.listitem",
+            limit: "100",
+            ...(cursor ? { cursor } : {}),
+          });
+          const items: ListItemRecord[] = [];
+          for (const r of data.records ?? []) {
+            const { list, subject } = r.value ?? {};
+            if (typeof list !== "string" || typeof subject !== "string") continue;
+            items.push({ rkey: r.uri.split("/").pop()!, list, subject });
+          }
+          return { items, cursor: data.cursor };
+        },
+        createItem: async (list, subject) => {
+          const res = await labelerSession.post<{ uri: string }>("com.atproto.repo.createRecord", {
+            repo: await labelerSession.did(),
+            collection: "app.bsky.graph.listitem",
+            record: {
+              $type: "app.bsky.graph.listitem",
+              list,
+              subject,
+              createdAt: new Date().toISOString(),
+            },
+          });
+          return res.uri.split("/").pop()!;
+        },
+        deleteItem: async (rkey) => {
+          await labelerSession.post("com.atproto.repo.deleteRecord", {
+            repo: await labelerSession.did(),
+            collection: "app.bsky.graph.listitem",
+            rkey,
+          });
+        },
+      },
+      { importMs: config.listImportMs },
+    )
+  : undefined;
 
 const makeStats = () => ({
   accountEvents: 0,
@@ -378,6 +437,48 @@ async function followerCheckWorker() {
   }
 }
 
+async function followerListWorker() {
+  if (!followerListSyncer || !labelerSession) {
+    console.log("[follower-list] LABELER_IDENTIFIER / LABELER_PASSWORD not set; list sync off");
+    return;
+  }
+  // Only lists in the labeler's own repo can be written to.
+  try {
+    const did = await labelerSession.did();
+    for (const t of followerListSyncer.targets) {
+      if (!t.listUri.startsWith(`at://${did}/`)) {
+        console.error(`[follower-list] ${t.listUri} isn't owned by ${did}; list sync off`);
+        return;
+      }
+    }
+    console.log(`[follower-list] logged in as ${did}; syncing ${followerListSyncer.targets.length} list(s)`);
+  } catch (err) {
+    console.error("[follower-list] login failed; list sync off", err);
+    return;
+  }
+
+  // One point's worth of time at the configured create rate.
+  const pointMs = 3_600_000 / (config.listWritesPerHour * POINTS.create);
+  while (!stopping) {
+    try {
+      const step = await followerListSyncer.step();
+      if (step === "idle") await sleep(60_000);
+      else if (step === "import") await sleep(1_000);
+      else await sleep(pointMs * POINTS[step]);
+    } catch (err) {
+      if (err instanceof RateLimitedError) {
+        const waitMs = Math.max(err.resetAtMs - Date.now(), 60_000);
+        console.warn(`[follower-list] PDS rate limit hit; pausing ${Math.round(waitMs / 60_000)}m`);
+        await sleep(waitMs);
+      } else {
+        stats.errors++;
+        console.error("[follower-list] step failed", err);
+        await sleep(30_000);
+      }
+    }
+  }
+}
+
 // --- Housekeeping.
 
 const STATS_MS = 60_000;
@@ -406,9 +507,20 @@ const heartbeat = setInterval(() => {
   );
   const f = followerLabeller.stats;
   followerLabeller.stats = { labelled: 0, unlabelled: 0, pages: 0, checks: 0 };
+  const l = followerListSyncer?.stats;
+  if (followerListSyncer) followerListSyncer.stats = { created: 0, deleted: 0, importPages: 0 };
   for (const target of FOLLOWER_OF_LABELS) {
     const c = followerLabelStore.counts(target.subject);
     const b = followerLabelStore.getBackfill(target.subject);
+    if (target.listUri && l) {
+      const lc = followerLabelStore.listCounts(target.subject);
+      const imp = followerLabelStore.getListImport(target.subject);
+      console.log(
+        `[follower-list 60s] ${target.val} created=${l.created} deleted=${l.deleted} ` +
+          `importPages=${l.importPages} listed=${lc.listed} toAdd=${lc.toAdd} toRemove=${lc.toRemove} ` +
+          `import=${imp.inProgress ? "running" : "idle"}`,
+      );
+    }
     console.log(
       `[follower-labels 60s] ${target.val} labelled+=${f.labelled} unlabelled+=${f.unlabelled} ` +
         `pages=${f.pages} checks=${f.checks} totalLabelled=${c.labelled} ` +
@@ -460,4 +572,5 @@ startModLabelStream();
 void fanOutWorker();
 void followerBackfillWorker();
 void followerCheckWorker();
+void followerListWorker();
 for (let i = 0; i < config.concurrency; i++) void auditWorker(i);

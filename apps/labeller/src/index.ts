@@ -27,13 +27,13 @@ const internalPort = Number(process.env.INTERNAL_PORT ?? 14832);
  *
  * ID: `fucked-up-replyref`
  * Name: Fucked up replyRef
- * Description: This post has a fucked up replyRef
+ * Description: This post has malformed metadata, indicative of a shoddily implemented client or bot
  * Type: Posts
  * Severity: Informational
  *
  * ID: `doesnt-know-how-replyrefs-work`
  * Name: Has posts with fucked up replyRefs
- * Description: Has posted a fucked-up replyRef within the last 30 days
+ * Description: Has posted with malformed metadata within the last 30 days, indicative of a shoddily implemented client or bot
  * Type: Posts
  * Severity: Informational
  *

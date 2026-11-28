@@ -1,8 +1,9 @@
 /**
  * Adds (or updates) the follows-takendown-*, followers-takendown-* and
  * "follows X" (e.g. listifications-user) label definitions on the labeler's
- * app.bsky.labeler.service record. Other
- * definitions and the rest of the record are left untouched.
+ * app.bsky.labeler.service record, and rewrites the English description of the
+ * definitions in DESCRIPTION_OVERRIDES. Other definitions, the other fields of
+ * overridden ones, and the rest of the record are left untouched.
  *
  *   LABELER_IDENTIFIER=labeler.example.com LABELER_PASSWORD=xxxx \
  *     pnpm -F labeller label-defs [--dry-run]
@@ -74,6 +75,26 @@ for (const target of FOLLOWER_OF_LABELS) {
   });
 }
 
+/**
+ * Definitions created by hand (skyware-setup) whose English description we
+ * manage here. Only the description changes; severity, blurs etc. are kept.
+ */
+const DESCRIPTION_OVERRIDES: Record<string, string> = {
+  "fucked-up-replyref":
+    "This post has malformed metadata, indicative of a shoddily implemented client or bot",
+  "doesnt-know-how-replyrefs-work":
+    "Has posted with malformed metadata within the last 30 days, indicative of a shoddily implemented client or bot",
+};
+
+const withDescription = (d: LabelValueDefinition): LabelValueDefinition => {
+  const description = DESCRIPTION_OVERRIDES[d.identifier];
+  if (description === undefined) return d;
+  return {
+    ...d,
+    locales: d.locales.map((l) => (l.lang === "en" ? { ...l, description } : l)),
+  };
+};
+
 const dryRun = process.argv.includes("--dry-run");
 const identifier = process.env.LABELER_IDENTIFIER ?? process.env.LABELER_DID;
 const password = process.env.LABELER_PASSWORD;
@@ -129,7 +150,7 @@ const oldValues: string[] = record.policies?.labelValues ?? [];
 const newIds = new Set(definitions.map((d) => d.identifier));
 const keep = (id: string) => !newIds.has(id);
 
-const mergedDefs = [...oldDefs.filter((d) => keep(d.identifier)), ...definitions];
+const mergedDefs = [...oldDefs.filter((d) => keep(d.identifier)).map(withDescription), ...definitions];
 const mergedValues = [
   ...new Set([...oldValues.filter(keep), ...definitions.map((d) => d.identifier)]),
 ];
@@ -147,6 +168,11 @@ for (const d of definitions) {
   const old = oldDefs.find((o) => o.identifier === d.identifier);
   const verb = !old ? "add   " : canonical(old) === canonical(d) ? "same  " : "update";
   console.log(`  ${verb} ${d.identifier}  "${d.locales[0]!.name}"`);
+}
+for (const id of Object.keys(DESCRIPTION_OVERRIDES)) {
+  const old = oldDefs.find((o) => o.identifier === id);
+  if (!old) console.log(`  missing ${id}  (no definition on the record to rewrite)`);
+  else if (canonical(old) !== canonical(withDescription(old))) console.log(`  update ${id}  description`);
 }
 const kept = oldDefs.filter((d) => keep(d.identifier)).map((d) => d.identifier);
 console.log(`  keep   ${kept.join(", ") || "(none)"}`);

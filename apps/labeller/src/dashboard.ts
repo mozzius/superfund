@@ -1,5 +1,6 @@
 import type { LabelerServer } from "@skyware/labeler";
 import { dashboardHtml } from "./dashboard-html.ts";
+import { computeLabelStats, type LabelStats, type SqlRunner } from "./label-stats.ts";
 
 interface LabelRow {
   id: number;
@@ -35,6 +36,9 @@ export interface DashboardOptions {
 }
 
 const FOLLOWS_CACHE_MS = 30_000;
+const LABEL_STATS_DAYS = 30;
+/** The labels-per-day scan touches a month of rows; don't run it more often than this. */
+const LABEL_STATS_CACHE_MS = 10 * 60_000;
 
 export function registerDashboardRoutes(server: LabelerServer, opts: DashboardOptions) {
   const app = server.app;
@@ -63,8 +67,38 @@ export function registerDashboardRoutes(server: LabelerServer, opts: DashboardOp
     }
   });
 
-  app.get("/dashboard", async (_req, reply) => {
+  // The dashboard lives at the root; /dashboard is kept as a redirect (the
+  // browser carries any #tab fragment across it).
+  app.get("/", async (_req, reply) => {
     reply.type("text/html; charset=utf-8").send(dashboardHtml);
+  });
+  app.get("/dashboard", async (_req, reply) => reply.redirect("/", 301));
+
+  let labelStats: { at: number; body: LabelStats & { did: string } } | undefined;
+  let labelStatsRunning: Promise<void> | undefined;
+  const refreshLabelStats = () => {
+    labelStatsRunning ??= (async () => {
+      const startedAt = Date.now();
+      try {
+        const body = await computeLabelStats(server.db as unknown as SqlRunner, LABEL_STATS_DAYS);
+        labelStats = { at: Date.now(), body: { ...body, did: server.did } };
+        console.log(`[dashboard] label stats computed in ${Date.now() - startedAt}ms`);
+      } catch (err) {
+        console.error("[dashboard] label stats failed", err);
+      } finally {
+        labelStatsRunning = undefined;
+      }
+    })();
+    return labelStatsRunning;
+  };
+
+  // Labels emitted per day by family. Serves the cached copy and refreshes it
+  // in the background once stale; only the very first request waits.
+  app.get("/dashboard/stats", async (_req, reply) => {
+    if (!labelStats) await refreshLabelStats();
+    else if (Date.now() - labelStats.at > LABEL_STATS_CACHE_MS) void refreshLabelStats();
+    if (!labelStats) return reply.code(503).send({ error: "label stats unavailable" });
+    return labelStats.body;
   });
 
   app.get("/dashboard/data", async () => {

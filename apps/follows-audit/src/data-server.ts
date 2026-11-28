@@ -10,10 +10,14 @@ const CACHE_MS = 30_000;
  * followers have been taken down the most. Railway private network only; /data.json needs the
  * shared INTERNAL_API_KEY.
  */
+const HISTORY_MS = 7 * 86_400_000;
+const SCATTER_LIMIT = 2000;
+
 export function createDataServer(
   store: AuditStore,
   apiKey: string,
   stats: () => Record<string, unknown>,
+  followerLabels: () => unknown[] = () => [],
 ): Server {
   let cached: { at: number; body: string } | undefined;
   const data = () => {
@@ -35,6 +39,14 @@ export function createDataServer(
       stats: stats(),
       follows: direction("follows"),
       followers: direction("followers"),
+      /** Per-hour activity for the last week (hours with no data are absent). */
+      history: store.hourly(Date.now() - HISTORY_MS).map((h) => ({
+        hour: new Date(h.hourMs).toISOString(),
+        ...h.stats,
+      })),
+      /** % of follows vs % of followers taken down, for accounts with both. */
+      scatter: store.bothDirections(SCATTER_LIMIT),
+      followerLabels: followerLabels(),
     });
     cached = { at: Date.now(), body };
     return body;

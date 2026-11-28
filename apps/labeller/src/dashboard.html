@@ -1,0 +1,859 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Labeler Dashboard</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9;
+    --surface: #ffffff;
+    --ink: #191919;
+    --ink-2: #666666;
+    --grid: #e7e7e7;
+    --axis: #c2c2c2;
+    --ring: rgba(11, 11, 11, 0.10);
+    --wash: rgba(11, 11, 11, 0.04);
+    --link: #1b64be;
+    --critical: #dc3c3d;
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac;
+    --track: #cce3fd;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --ring: rgba(255, 255, 255, 0.10);
+      --wash: rgba(255, 255, 255, 0.05); --link: #6aabf1;
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b;
+      --track: #0f4a96;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --ring: rgba(255, 255, 255, 0.10);
+    --wash: rgba(255, 255, 255, 0.05); --link: #6aabf1;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b;
+    --track: #0f4a96;
+  }
+
+  * { box-sizing: border-box; }
+  html { background: var(--page); }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  a { color: var(--link); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  main { max-width: 1120px; margin: 0 auto; padding: 28px 16px 80px; }
+
+  /* Header */
+  .masthead { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; }
+  .masthead img, .masthead .ph { width: 48px; height: 48px; border-radius: 50%; background: var(--grid); flex: none; object-fit: cover; }
+  .masthead h1 { font-size: 20px; margin: 0; font-weight: 650; }
+  .masthead .sub { color: var(--ink-2); font-size: 13px; }
+  .masthead .updated { margin-left: auto; color: var(--ink-2); font-size: 12px; text-align: right; }
+  @media (max-width: 600px) {
+    .masthead { flex-wrap: wrap; }
+    .masthead .updated { margin-left: 0; flex-basis: 100%; text-align: left; }
+  }
+
+  /* Cards & grid */
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(12, 1fr); }
+  .card {
+    background: var(--surface);
+    border-radius: 12px;
+    box-shadow: 0 0 0 1px var(--ring);
+    padding: 18px 20px;
+    min-width: 0;
+  }
+  .span-12 { grid-column: span 12; } .span-8 { grid-column: span 8; } .span-6 { grid-column: span 6; }
+  .span-4 { grid-column: span 4; } .span-3 { grid-column: span 3; }
+  @media (max-width: 900px) {
+    .span-8, .span-6, .span-4 { grid-column: span 12; }
+    .span-3 { grid-column: span 6; }
+  }
+  @media (max-width: 520px) { .span-3 { grid-column: span 12; } }
+  .card h2 { font-size: 15px; font-weight: 650; margin: 0; }
+  .card .desc { color: var(--ink-2); font-size: 12.5px; margin: 2px 0 14px; }
+  .section-head { grid-column: 1 / -1; margin: 18px 0 -4px; }
+  .section-head h3 { margin: 0; font-size: 13px; font-weight: 650; letter-spacing: 0.02em; text-transform: uppercase; color: var(--ink-2); }
+
+  /* Hero & tiles */
+  .hero .value { font-size: 52px; font-weight: 650; line-height: 1.05; letter-spacing: -0.02em; margin-top: 6px; }
+  .hero .note { color: var(--ink-2); font-size: 13px; margin-top: 6px; }
+  .tile .label { color: var(--ink-2); font-size: 12.5px; }
+  .tile .value { font-size: 26px; font-weight: 650; margin-top: 2px; letter-spacing: -0.01em; }
+  .tile .note { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+  .tile svg.spark { display: block; margin-top: 8px; width: 100%; height: 28px; overflow: visible; }
+
+  /* Charts */
+  .chart { position: relative; width: 100%; }
+  .chart svg { display: block; width: 100%; overflow: visible; }
+  .chart text { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: -4px 0 10px; font-size: 12px; color: var(--ink-2); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+  .legend i.line { height: 2px; width: 14px; border-radius: 1px; }
+  .hit { fill: transparent; cursor: default; }
+  .hit:focus { outline: none; }
+  .mark-hover { opacity: 0.75; }
+  .tip {
+    position: fixed; z-index: 10; pointer-events: none;
+    background: var(--surface); color: var(--ink);
+    box-shadow: 0 0 0 1px var(--ring), 0 6px 20px rgba(0,0,0,0.12);
+    border-radius: 8px; padding: 8px 10px; font-size: 12px; min-width: 140px; max-width: 280px;
+    opacity: 0; transition: opacity 80ms;
+  }
+  .tip.on { opacity: 1; }
+  .tip .t-head { color: var(--ink-2); margin-bottom: 4px; }
+  .tip .t-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+  .tip .t-row .k { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
+  .tip .t-row .k i { width: 12px; height: 2px; border-radius: 1px; display: inline-block; }
+  .tip .t-row b { font-variant-numeric: tabular-nums; font-weight: 650; }
+  details.table-view { margin-top: 10px; font-size: 12px; }
+  details.table-view summary { cursor: pointer; color: var(--ink-2); user-select: none; }
+  details.table-view .scroll { max-height: 240px; overflow: auto; margin-top: 6px; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 3px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--ink-2); font-weight: 600; position: sticky; top: 0; background: var(--surface); }
+  .empty { color: var(--ink-2); padding: 28px 0; text-align: center; font-size: 13px; }
+  .err { color: var(--critical); }
+
+  /* Listifications */
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 18px; margin-bottom: 16px; }
+  .fact .label { color: var(--ink-2); font-size: 12px; }
+  .fact .value { font-size: 22px; font-weight: 650; }
+  .fact .note { color: var(--ink-2); font-size: 12px; }
+  .meter { margin: 10px 0 4px; }
+  .meter .row { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 5px; }
+  .meter .row span:last-child { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .meter .track { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
+  .meter .fill { height: 100%; border-radius: 4px; background: var(--s1); }
+  .pill { display: inline-block; font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: var(--wash); color: var(--ink-2); box-shadow: 0 0 0 1px var(--ring); }
+  .pill.live::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--s3); margin-right: 6px; vertical-align: 1px; }
+
+  /* Leaderboards */
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+  .tabs button, .controls button {
+    background: var(--surface); color: var(--ink-2); border: 0; box-shadow: 0 0 0 1px var(--ring);
+    border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12.5px; cursor: pointer;
+  }
+  .tabs button[aria-selected="true"], .controls button[aria-pressed="true"] { background: var(--ink); color: var(--surface); box-shadow: none; }
+  .controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; font-size: 12.5px; }
+  .controls .spacer { flex: 1; }
+  .controls .status { color: var(--ink-2); font-size: 12px; }
+  .rows { display: flex; flex-direction: column; }
+  .lrow { display: grid; grid-template-columns: 26px 32px minmax(0, 1fr) 200px; gap: 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--grid); }
+  @media (max-width: 600px) { .lrow { grid-template-columns: 20px 32px minmax(0, 1fr) 96px; gap: 10px; } }
+  .lrow:first-child { border-top: 0; }
+  .lrow .rank { color: var(--ink-2); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+  .lrow img, .lrow .ph { width: 32px; height: 32px; border-radius: 50%; background: var(--grid); object-fit: cover; }
+  .lrow .who { min-width: 0; }
+  .lrow .who a { color: var(--ink); font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lrow .who .h { color: var(--ink-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lrow .score { text-align: right; }
+  .lrow .score .pct { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .lrow .score .detail { color: var(--ink-2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .lrow .bar { height: 4px; border-radius: 2px; background: var(--grid); margin-top: 4px; overflow: hidden; }
+  .lrow .bar span { display: block; height: 100%; background: var(--s1); border-radius: 2px; }
+  .account { border-top: 1px solid var(--grid); padding: 12px 0; }
+  .account:first-child { border-top: 0; }
+  .account-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; }
+  .account-head .who { font-weight: 600; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
+  .meta { color: var(--ink-2); font-size: 12px; }
+  .posts { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+  .post { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 6px 8px; border-radius: 6px; background: var(--wash); }
+  details.more > summary { cursor: pointer; color: var(--link); font-size: 12px; padding: 4px 0; list-style: none; }
+  details.more > summary::-webkit-details-marker { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <header class="masthead">
+    <div class="ph" id="avatar"></div>
+    <div>
+      <h1 id="title">Labeler</h1>
+      <div class="sub" id="handle">loading…</div>
+    </div>
+    <div class="updated" id="updated"></div>
+  </header>
+
+  <div class="grid">
+    <div class="card hero span-6">
+      <div class="tile label" style="color:var(--ink-2);font-size:13px">Labels emitted, last 30 days</div>
+      <div class="value" id="hero">–</div>
+      <div class="note" id="hero-note"></div>
+    </div>
+    <div class="card tile span-3" id="tile-takedowns">
+      <div class="label">Takedowns seen, last 7 days</div><div class="value">–</div><div class="note"></div>
+    </div>
+    <div class="card tile span-3" id="tile-flagged">
+      <div class="label">Accounts with a takedown label</div><div class="value">–</div><div class="note"></div>
+    </div>
+
+    <div class="card span-12">
+      <h2>Labels emitted per day</h2>
+      <div class="desc">Every label event the labeler signed, by label family (UTC days, includes daily refreshes of expiring labels)</div>
+      <div class="legend" id="labels-legend"></div>
+      <div class="chart" id="labels-chart"></div>
+      <details class="table-view" id="labels-table"><summary>Show table</summary><div class="scroll"></div></details>
+    </div>
+
+    <section class="section-head"><h3>Takedown audit</h3></section>
+    <div class="card span-8">
+      <h2>Pipeline activity</h2>
+      <div class="desc">Per hour, last 7 days: distinct takedowns spotted (firehose + Bluesky mod labels) and accounts audited</div>
+      <div class="legend" id="pipeline-legend"></div>
+      <div class="chart" id="pipeline-chart"></div>
+      <details class="table-view" id="pipeline-table"><summary>Show table</summary><div class="scroll"></div></details>
+    </div>
+    <div class="card span-4">
+      <h2>Audited accounts</h2>
+      <div class="desc">Last 30 days</div>
+      <div class="facts" id="audit-facts"></div>
+    </div>
+    <div class="card span-6">
+      <h2>Follows taken down</h2>
+      <div class="desc">Audited accounts per label bucket</div>
+      <div class="chart" id="buckets-follows"></div>
+      <details class="table-view" id="buckets-follows-table"><summary>Show table</summary><div class="scroll"></div></details>
+    </div>
+    <div class="card span-6">
+      <h2>Followers taken down</h2>
+      <div class="desc">Audited accounts per label bucket</div>
+      <div class="chart" id="buckets-followers"></div>
+      <details class="table-view" id="buckets-followers-table"><summary>Show table</summary><div class="scroll"></div></details>
+    </div>
+    <div class="card span-12">
+      <h2>Follows vs followers</h2>
+      <div class="desc">Each dot is an audited account: % of the accounts it follows taken down (across) against % of its followers taken down (up). Click a dot to open the profile.</div>
+      <div class="chart" id="scatter"></div>
+      <details class="table-view" id="scatter-table"><summary>Show table</summary><div class="scroll"></div></details>
+    </div>
+
+    <section class="section-head"><h3>Accounts</h3></section>
+    <div class="card span-12">
+      <nav class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="follows" aria-selected="true">Follows taken down</button>
+        <button type="button" role="tab" data-tab="followers" aria-selected="false">Followers taken down</button>
+        <button type="button" role="tab" data-tab="replyrefs" aria-selected="false">Replyrefs</button>
+      </nav>
+      <div id="board"></div>
+    </div>
+
+    <section class="section-head"><h3>Listifications</h3></section>
+    <div class="card span-12" id="listifications">
+      <div class="empty">loading…</div>
+    </div>
+  </div>
+</main>
+<div class="tip" id="tip" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const SVG = "http://www.w3.org/2000/svg";
+const DAY = 86_400_000, HOUR = 3_600_000;
+const fmt = new Intl.NumberFormat("en");
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const num = (n) => (Math.abs(n) >= 10_000 ? compact.format(n) : fmt.format(n));
+const pct = (n) => (n >= 10 ? n.toFixed(0) : n.toFixed(1)) + "%";
+const SERIES = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)"];
+
+function el(tag, attrs = {}, ...kids) {
+  const e = tag.startsWith("svg:") ? document.createElementNS(SVG, tag.slice(4)) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+
+const ago = (iso) => {
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  if (s < 90) return "just now";
+  if (s < 3600) return Math.round(s / 60) + "m ago";
+  if (s < 86400) return Math.round(s / 3600) + "h ago";
+  return Math.round(s / 86400) + "d ago";
+};
+const dayLabel = (d) => new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+const hourLabel = (t) => new Date(t).toLocaleString(undefined, { weekday: "short", hour: "numeric" });
+
+// bsky.app can't open "handle.invalid", so those link by DID.
+const profileId = (did, handle) => (typeof handle === "string" && handle !== "handle.invalid" ? handle : did);
+const profileUrl = (did, handle) => "https://bsky.app/profile/" + profileId(did, handle);
+
+// ---------- Tooltip (values lead, names follow; textContent only) ----------
+const tip = $("tip");
+function showTip(evt, head, rows) {
+  tip.replaceChildren(el("div", { class: "t-head", text: head }));
+  for (const r of rows) {
+    const key = el("span", { class: "k" });
+    if (r.color) key.append(el("i", { style: "background:" + r.color }));
+    key.append(document.createTextNode(r.name));
+    tip.append(el("div", { class: "t-row" }, key, el("b", { text: r.value })));
+  }
+  tip.classList.add("on");
+  const pt = evt.touches?.[0] ?? evt;
+  let x = pt.clientX ?? 0, y = pt.clientY ?? 0;
+  if (evt.type === "focus") {
+    const r = evt.target.getBoundingClientRect();
+    x = r.left + r.width / 2; y = r.top;
+  }
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, x + 14)) + "px";
+  tip.style.top = Math.max(8, y - h - 12 < 8 ? y + 16 : y - h - 12) + "px";
+}
+const hideTip = () => tip.classList.remove("on");
+
+// ---------- Scales ----------
+function niceMax(max, ticks = 4) {
+  if (max <= 0) return { max: ticks, step: 1 };
+  const raw = max / ticks;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+  return { max: Math.ceil(max / step) * step, step };
+}
+function roundedTop(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+function yAxis(svg, { left, right, top, height, max, step, width, fmtTick = num }) {
+  for (let v = 0; v <= max + 1e-9; v += step) {
+    const y = top + height - (v / max) * height;
+    svg.append(el("svg:line", { x1: left, x2: width - right, y1: y, y2: y, stroke: v === 0 ? "var(--axis)" : "var(--grid)", "stroke-width": 1, "shape-rendering": "crispEdges" }));
+    svg.append(el("svg:text", { x: left - 8, y: y + 4, "text-anchor": "end", text: fmtTick(v) }));
+  }
+}
+
+// Re-render charts on resize, debounced.
+const renderers = new Map();
+function mount(container, render) {
+  renderers.set(container, render);
+  render(container.clientWidth);
+}
+let resizeTimer;
+const ro = new ResizeObserver(() => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    for (const [c, r] of renderers) if (c.isConnected) r(c.clientWidth);
+  }, 80);
+});
+
+function legend(container, items, kind = "box") {
+  container.replaceChildren(...items.map((it) =>
+    el("span", {}, el("i", { class: kind === "line" ? "line" : "", style: "background:" + it.color }), it.name)));
+}
+function tableView(details, headers, rows) {
+  const t = el("table", {}, el("thead", {}, el("tr", {}, ...headers.map((h) => el("th", { text: h })))));
+  const tb = el("tbody");
+  for (const r of rows) tb.append(el("tr", {}, ...r.map((c) => el("td", { text: c }))));
+  t.append(tb);
+  details.querySelector(".scroll").replaceChildren(t);
+}
+
+// ---------- Stacked columns ----------
+function stackedColumns(container, { cats, catLabel, series, value, extra, height = 240 }) {
+  mount(container, (width) => {
+    const m = { top: 8, right: 4, bottom: 26, left: 44 };
+    const h = height - m.top - m.bottom, w = width - m.left - m.right;
+    const totals = cats.map((c) => series.reduce((a, s) => a + value(c, s.key), 0));
+    const { max, step } = niceMax(Math.max(...totals, 0));
+    const svg = el("svg:svg", { viewBox: `0 0 ${width} ${height}`, height, role: "img", "aria-label": "Stacked column chart" });
+    yAxis(svg, { left: m.left, right: m.right, top: m.top, height: h, max, step, width });
+    const band = w / cats.length;
+    const bw = Math.max(2, Math.min(24, band * 0.7));
+    const labelEvery = Math.ceil(cats.length / Math.max(1, Math.floor(w / 64)));
+    cats.forEach((c, i) => {
+      const x = m.left + i * band + (band - bw) / 2;
+      let y = m.top + h;
+      const nonzero = series.filter((s) => value(c, s.key) > 0);
+      const g = el("svg:g");
+      nonzero.forEach((s, j) => {
+        const v = value(c, s.key);
+        const sh = (v / max) * h;
+        const gap = j > 0 ? 2 : 0; // 2px surface gap between stacked segments
+        const segH = Math.max(0, sh - gap);
+        y -= sh;
+        const isTop = j === nonzero.length - 1;
+        g.append(isTop
+          ? el("svg:path", { d: roundedTop(x, y, bw, segH, 4), style: "fill:" + s.color })
+          : el("svg:rect", { x, y: y + 0, width: bw, height: segH, style: "fill:" + s.color }));
+      });
+      svg.append(g);
+      // Ticks counted back from the newest column, so it's always labelled.
+      if ((cats.length - 1 - i) % labelEvery === 0) {
+        svg.append(el("svg:text", { x: m.left + i * band + band / 2, y: height - 8, "text-anchor": "middle", text: catLabel(c) }));
+      }
+      const hit = el("svg:rect", { class: "hit", x: m.left + i * band, y: m.top, width: band, height: h, tabindex: 0 });
+      const show = (e) => {
+        g.classList.add("mark-hover");
+        showTip(e, catLabel(c), [
+          ...series.map((s) => ({ name: s.name, color: s.color, value: fmt.format(value(c, s.key)) })).reverse(),
+          { name: "Total", value: fmt.format(totals[i]) },
+          ...(extra ? extra(c) : []),
+        ]);
+      };
+      const hide = () => { g.classList.remove("mark-hover"); hideTip(); };
+      hit.addEventListener("pointermove", show); hit.addEventListener("focus", show);
+      hit.addEventListener("pointerleave", hide); hit.addEventListener("blur", hide);
+      svg.append(hit);
+    });
+    container.replaceChildren(svg);
+  });
+}
+
+// ---------- Lines with crosshair ----------
+function lineChart(container, { xs, xLabel, series, height = 220 }) {
+  mount(container, (width) => {
+    const m = { top: 10, right: 12, bottom: 26, left: 44 };
+    const h = height - m.top - m.bottom, w = width - m.left - m.right;
+    const all = series.flatMap((s) => s.values);
+    const { max, step } = niceMax(Math.max(...all, 0));
+    const svg = el("svg:svg", { viewBox: `0 0 ${width} ${height}`, height, role: "img", "aria-label": "Line chart" });
+    yAxis(svg, { left: m.left, right: m.right, top: m.top, height: h, max, step, width });
+    const X = (i) => m.left + (xs.length > 1 ? (i / (xs.length - 1)) * w : w / 2);
+    const Y = (v) => m.top + h - (v / max) * h;
+    // Day ticks at UTC midnight, skipping any that would crowd the last one.
+    let lastTick = -Infinity;
+    xs.forEach((t, i) => {
+      const x = X(i);
+      if (new Date(t).getUTCHours() === 0 && x > m.left + 20 && x < width - m.right - 20 && x - lastTick >= 64) {
+        svg.append(el("svg:text", { x, y: height - 8, "text-anchor": "middle", text: dayLabel(t) }));
+        lastTick = x;
+      }
+    });
+    for (const s of series) {
+      const d = s.values.map((v, i) => (i ? "L" : "M") + X(i).toFixed(1) + "," + Y(v).toFixed(1)).join("");
+      svg.append(el("svg:path", { d, fill: "none", style: "stroke:" + s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+      const last = s.values.length - 1;
+      svg.append(el("svg:circle", { cx: X(last), cy: Y(s.values[last] ?? 0), r: 4, style: "fill:" + s.color + ";stroke:var(--surface)", "stroke-width": 2 }));
+    }
+    const cross = el("svg:line", { y1: m.top, y2: m.top + h, stroke: "var(--axis)", "stroke-width": 1, visibility: "hidden" });
+    const dots = series.map((s) => el("svg:circle", { r: 4, style: "fill:" + s.color + ";stroke:var(--surface)", "stroke-width": 2, visibility: "hidden" }));
+    svg.append(cross, ...dots);
+    const hit = el("svg:rect", { class: "hit", x: m.left, y: m.top, width: w, height: h, tabindex: 0 });
+    const at = (i, e) => {
+      cross.setAttribute("x1", X(i)); cross.setAttribute("x2", X(i)); cross.setAttribute("visibility", "visible");
+      dots.forEach((d, k) => { d.setAttribute("cx", X(i)); d.setAttribute("cy", Y(series[k].values[i])); d.setAttribute("visibility", "visible"); });
+      showTip(e, xLabel(xs[i]), series.map((s) => ({ name: s.name, color: s.color, value: fmt.format(s.values[i]) })));
+    };
+    let focusIdx = xs.length - 1;
+    hit.addEventListener("pointermove", (e) => {
+      const r = svg.getBoundingClientRect();
+      const x = ((e.clientX - r.left) / r.width) * width;
+      focusIdx = Math.max(0, Math.min(xs.length - 1, Math.round(((x - m.left) / w) * (xs.length - 1))));
+      at(focusIdx, e);
+    });
+    hit.addEventListener("focus", (e) => at(focusIdx, e));
+    hit.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      focusIdx = Math.max(0, Math.min(xs.length - 1, focusIdx + (e.key === "ArrowRight" ? 1 : -1)));
+      const r = svg.getBoundingClientRect();
+      at(focusIdx, { type: "pointer", clientX: r.left + (X(focusIdx) / width) * r.width, clientY: r.top + 20 });
+      e.preventDefault();
+    });
+    const off = () => { cross.setAttribute("visibility", "hidden"); dots.forEach((d) => d.setAttribute("visibility", "hidden")); hideTip(); };
+    hit.addEventListener("pointerleave", off); hit.addEventListener("blur", off);
+    svg.append(hit);
+    container.replaceChildren(svg);
+  });
+}
+
+// ---------- Columns (single series, value on cap) ----------
+function columns(container, { cats, short, values, height = 200, unit = "accounts" }) {
+  mount(container, (width) => {
+    const m = { top: 18, right: 4, bottom: 26, left: 44 };
+    const h = height - m.top - m.bottom, w = width - m.left - m.right;
+    const { max, step } = niceMax(Math.max(...values, 0));
+    const svg = el("svg:svg", { viewBox: `0 0 ${width} ${height}`, height, role: "img", "aria-label": "Column chart" });
+    yAxis(svg, { left: m.left, right: m.right, top: m.top, height: h, max, step, width });
+    const band = w / cats.length, bw = Math.min(24, band * 0.6);
+    cats.forEach((c, i) => {
+      const v = values[i], bh = (v / max) * h;
+      const x = m.left + i * band + (band - bw) / 2, y = m.top + h - bh;
+      const mark = bh > 0 ? el("svg:path", { d: roundedTop(x, y, bw, bh, 4), style: "fill:var(--s1)" }) : null;
+      if (mark) svg.append(mark);
+      svg.append(el("svg:text", { x: x + bw / 2, y: y - 5, "text-anchor": "middle", style: "fill:var(--ink)", text: num(v) }));
+      svg.append(el("svg:text", { x: m.left + i * band + band / 2, y: height - 8, "text-anchor": "middle", text: band < 56 && short ? short[i] : c }));
+      const hit = el("svg:rect", { class: "hit", x: m.left + i * band, y: m.top, width: band, height: h, tabindex: 0 });
+      const show = (e) => { mark?.classList.add("mark-hover"); showTip(e, c, [{ name: unit, value: fmt.format(v) }]); };
+      const hide = () => { mark?.classList.remove("mark-hover"); hideTip(); };
+      hit.addEventListener("pointermove", show); hit.addEventListener("focus", show);
+      hit.addEventListener("pointerleave", hide); hit.addEventListener("blur", hide);
+      svg.append(hit);
+    });
+    container.replaceChildren(svg);
+  });
+}
+
+// ---------- Scatter (nearest-point hover) ----------
+function scatter(container, { points, height = 320 }) {
+  mount(container, (width) => {
+    const m = { top: 10, right: 12, bottom: 34, left: 44 };
+    const h = height - m.top - m.bottom, w = width - m.left - m.right;
+    const xm = niceMax(Math.max(5, ...points.map((p) => p.follows)), 5);
+    const ym = niceMax(Math.max(5, ...points.map((p) => p.followers)), 4);
+    const svg = el("svg:svg", { viewBox: `0 0 ${width} ${height}`, height, role: "img", "aria-label": "Scatter plot" });
+    yAxis(svg, { left: m.left, right: m.right, top: m.top, height: h, max: ym.max, step: ym.step, width, fmtTick: (v) => v + "%" });
+    for (let v = 0; v <= xm.max + 1e-9; v += xm.step) {
+      const x = m.left + (v / xm.max) * w;
+      svg.append(el("svg:line", { x1: x, x2: x, y1: m.top, y2: m.top + h, stroke: "var(--grid)", "stroke-width": 1, "shape-rendering": "crispEdges" }));
+      svg.append(el("svg:text", { x, y: m.top + h + 16, "text-anchor": "middle", text: v + "%" }));
+    }
+    svg.append(el("svg:text", { x: m.left + w, y: height - 2, "text-anchor": "end", text: "% of follows taken down →" }));
+    svg.append(el("svg:text", { x: m.left + 6, y: m.top + 12, text: "↑ % of followers taken down" }));
+    const X = (v) => m.left + (v / xm.max) * w, Y = (v) => m.top + h - (v / ym.max) * h;
+    const g = el("svg:g", { style: "fill:var(--s1);fill-opacity:0.55" });
+    for (const p of points) g.append(el("svg:circle", { cx: X(p.follows), cy: Y(p.followers), r: 4 }));
+    svg.append(g);
+    const ring = el("svg:circle", { r: 6, style: "fill:var(--s1);stroke:var(--surface)", "stroke-width": 2, visibility: "hidden" });
+    svg.append(ring);
+    const hit = el("svg:rect", { class: "hit", x: m.left - 8, y: m.top - 8, width: w + 16, height: h + 16, style: "cursor:pointer" });
+    let near = null;
+    hit.addEventListener("pointermove", (e) => {
+      const r = svg.getBoundingClientRect();
+      const px = ((e.clientX - r.left) / r.width) * width, py = ((e.clientY - r.top) / r.height) * height;
+      let best = null, bd = 24 * 24;
+      for (const p of points) {
+        const dx = X(p.follows) - px, dy = Y(p.followers) - py, d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = p; }
+      }
+      near = best;
+      if (!best) { ring.setAttribute("visibility", "hidden"); hideTip(); return; }
+      ring.setAttribute("cx", X(best.follows)); ring.setAttribute("cy", Y(best.followers)); ring.setAttribute("visibility", "visible");
+      showTip(e, best.handle ? "@" + best.handle : best.did, [
+        { name: "follows taken down", value: pct(best.follows) },
+        { name: "followers taken down", value: pct(best.followers) },
+      ]);
+    });
+    hit.addEventListener("pointerleave", () => { ring.setAttribute("visibility", "hidden"); hideTip(); near = null; });
+    hit.addEventListener("click", () => { if (near) window.open(profileUrl(near.did), "_blank", "noopener"); });
+    svg.append(hit);
+    container.replaceChildren(svg);
+  });
+}
+
+function sparkline(svgParent, values, color = "var(--s1)") {
+  const width = 200, height = 28;
+  const max = Math.max(...values, 1);
+  const X = (i) => (values.length > 1 ? (i / (values.length - 1)) * width : 0);
+  const Y = (v) => height - 2 - (v / max) * (height - 4);
+  const d = values.map((v, i) => (i ? "L" : "M") + X(i).toFixed(1) + "," + Y(v).toFixed(1)).join("");
+  const svg = el("svg:svg", { class: "spark", viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none", "aria-hidden": "true" },
+    el("svg:path", { d, fill: "none", style: "stroke:" + color, "stroke-width": 2, "vector-effect": "non-scaling-stroke", "stroke-linejoin": "round" }));
+  svgParent.append(svg);
+}
+
+// ---------- Data ----------
+async function getJson(url) {
+  const res = await fetch(url);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "HTTP " + res.status);
+  return body;
+}
+const profileCache = new Map();
+async function profiles(dids) {
+  const want = [...new Set(dids)].filter((d) => !profileCache.has(d));
+  for (let i = 0; i < want.length; i += 25) {
+    const chunk = want.slice(i, i + 25);
+    const q = chunk.map((d) => "actors=" + encodeURIComponent(d)).join("&");
+    try {
+      const r = await fetch("https://public.api.bsky.app/xrpc/app.bsky.actor.getProfiles?" + q);
+      const found = new Map(((await r.json()).profiles ?? []).map((p) => [p.did, p]));
+      // getProfiles drops taken-down / deactivated accounts: remember them as gone.
+      for (const d of chunk) profileCache.set(d, found.get(d) ?? null);
+    } catch {
+      for (const d of chunk) profileCache.set(d, undefined);
+    }
+  }
+  return profileCache;
+}
+async function profile(actor) {
+  try {
+    const r = await fetch("https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=" + encodeURIComponent(actor));
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+}
+
+function hourlySeries(history, days) {
+  const byHour = new Map(history.map((h) => [Date.parse(h.hour), h]));
+  const end = Math.floor(Date.now() / HOUR) * HOUR;
+  const xs = [];
+  for (let t = end - (days * 24 - 1) * HOUR; t <= end; t += HOUR) xs.push(t);
+  return { xs, get: (key) => xs.map((t) => Number(byHour.get(t)?.[key] ?? 0)) };
+}
+
+// ---------- Sections ----------
+function renderLabels(stats) {
+  const fam = stats.families.map((f, i) => ({ ...f, color: SERIES[i] }));
+  const total = stats.perDay.reduce((a, d) => a + Object.values(d.emitted).reduce((x, y) => x + y, 0), 0);
+  $("hero").textContent = fmt.format(total);
+  $("hero-note").textContent = fmt.format(stats.allTime) + " label events all-time";
+  legend($("labels-legend"), fam);
+  stackedColumns($("labels-chart"), {
+    cats: stats.perDay,
+    catLabel: (d) => dayLabel(d.day),
+    series: fam,
+    value: (d, k) => d.emitted[k] ?? 0,
+    extra: (d) => (d.removed ? [{ name: "Removed (not shown)", value: fmt.format(d.removed) }] : []),
+  });
+  tableView($("labels-table"), ["Day", ...fam.map((f) => f.name), "Removed"],
+    [...stats.perDay].reverse().map((d) => [d.day, ...fam.map((f) => fmt.format(d.emitted[f.key] ?? 0)), fmt.format(d.removed)]));
+}
+
+async function renderListifications(audit) {
+  const box = $("listifications");
+  const t = (audit.followerLabels ?? [])[0];
+  if (!t) { box.replaceChildren(el("div", { class: "empty", text: "No follower labels configured" })); return; }
+  const p = await profile(t.subject);
+  const followers = p?.followersCount ?? null;
+
+  const facts = el("div", { class: "facts" });
+  const fact = (label, value, note) => facts.append(el("div", { class: "fact" },
+    el("div", { class: "label", text: label }), el("div", { class: "value", text: value }), note ? el("div", { class: "note", text: note }) : null));
+  fact("Followers of @" + t.handle, followers != null ? fmt.format(followers) : "–", "per Bluesky");
+  fact("Labelled " + t.val, fmt.format(t.labelled), t.backfill.inProgress ? "backfill pass " + t.backfill.pass + " running" : (t.backfill.completedAt ? "last full pass " + ago(t.backfill.completedAt) : "backfill not started"));
+  if (t.list) {
+    fact("On the mod list", fmt.format(t.list.listed), t.list.enabled ? (t.list.importInProgress ? "reading the list…" : fmt.format(t.list.toAdd) + " to add, " + fmt.format(t.list.toRemove) + " to remove") : "list sync off (no credentials)");
+    const hoursLeft = t.list.toAdd / t.list.writesPerHour;
+    fact("List done in", t.list.toAdd === 0 ? "done" : hoursLeft < 48 ? Math.ceil(hoursLeft) + " hours" : (hoursLeft / 24).toFixed(1) + " days", "at " + fmt.format(t.list.writesPerHour) + " adds/hour (PDS limit)");
+  }
+  fact("Unfollow checks queued", fmt.format(t.pendingChecks), "verified against Bluesky before unlabelling");
+
+  const meter = (label, value, of, suffix) => {
+    const share = of ? Math.min(1, value / of) : 0;
+    return el("div", { class: "meter", role: "meter", "aria-valuemin": 0, "aria-valuemax": of || 0, "aria-valuenow": value, "aria-label": label },
+      el("div", { class: "row" }, el("span", { text: label }), el("span", { text: fmt.format(value) + " / " + fmt.format(of || 0) + (of ? " · " + pct(share * 100) : "") + (suffix || "") })),
+      el("div", { class: "track" }, el("div", { class: "fill", style: "width:" + (share * 100).toFixed(2) + "%" })));
+  };
+
+  const head = el("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px" },
+    el("h2", { text: t.name }),
+    el("span", { class: "pill" + (t.backfill.inProgress || t.list?.toAdd ? " live" : ""), text: t.backfill.inProgress ? "backfilling labels" : t.list?.toAdd ? "filling mod list" : "in sync" }),
+    t.listUri ? el("a", { href: "https://bsky.app/profile/" + t.listUri.split("/")[2] + "/lists/" + t.listUri.split("/").pop(), target: "_blank", rel: "noopener", style: "margin-left:auto;font-size:12.5px", text: "Open mod list ↗" }) : null);
+
+  const meters = el("div", {},
+    meter("Followers labelled", t.labelled, followers),
+    t.list ? meter("Labelled users on the mod list", t.list.listed, t.labelled) : null);
+
+  const { xs, get } = hourlySeries(audit.history ?? [], 7);
+  const series = [
+    { name: "Labels added", color: SERIES[0], values: get("followerLabelled") },
+    { name: "List items added", color: SERIES[1], values: get("listCreated") },
+  ];
+  const chartBox = el("div", { class: "chart", style: "margin-top:18px" });
+  const legendBox = el("div", { class: "legend", style: "margin-top:16px" });
+  legend(legendBox, series, "line");
+  const table = el("details", { class: "table-view" }, el("summary", { text: "Show table" }), el("div", { class: "scroll" }));
+  box.replaceChildren(head, facts, meters,
+    el("div", { class: "desc", style: "margin:18px 0 0", text: "Per hour, last 7 days" }), legendBox, chartBox, table);
+  lineChart(chartBox, { xs, xLabel: hourLabel, series, height: 180 });
+  tableView(table, ["Hour", ...series.map((s) => s.name)],
+    xs.map((x, i) => [hourLabel(x), ...series.map((s) => fmt.format(s.values[i]))]).reverse().filter((r) => r.slice(1).some((v) => v !== "0")));
+}
+
+function renderAudit(audit) {
+  const { xs, get } = hourlySeries(audit.history ?? [], 7);
+  const takedowns = get("takedowns"), audited = get("evaluated");
+  const tile = $("tile-takedowns");
+  tile.querySelector(".value").textContent = fmt.format(takedowns.reduce((a, b) => a + b, 0));
+  tile.querySelector(".note").textContent = fmt.format(audited.reduce((a, b) => a + b, 0)) + " accounts audited";
+  sparkline(tile, takedowns);
+
+  const series = [
+    { name: "Takedowns spotted", color: SERIES[0], values: takedowns },
+    { name: "Accounts audited", color: SERIES[1], values: audited },
+  ];
+  legend($("pipeline-legend"), series, "line");
+  lineChart($("pipeline-chart"), { xs, xLabel: hourLabel, series });
+  tableView($("pipeline-table"), ["Hour", ...series.map((s) => s.name)],
+    xs.map((x, i) => [hourLabel(x), ...series.map((s) => fmt.format(s.values[i]))]).reverse().filter((r) => r.slice(1).some((v) => v !== "0")));
+
+  const sum = (b) => Object.values(b ?? {}).reduce((a, n) => a + n, 0);
+  const labelled = (d) => Object.entries(audit[d].buckets ?? {}).filter(([k]) => Number(k) > 0).reduce((a, [, n]) => a + n, 0);
+  const facts = $("audit-facts");
+  facts.replaceChildren();
+  const fact = (label, value, note) => facts.append(el("div", { class: "fact" },
+    el("div", { class: "label", text: label }), el("div", { class: "value", text: value }), el("div", { class: "note", text: note })));
+  const flagged = $("tile-flagged");
+  flagged.querySelector(".value").textContent = fmt.format(labelled("follows") + labelled("followers"));
+  flagged.querySelector(".note").textContent =
+    fmt.format(labelled("follows")) + " for follows, " + fmt.format(labelled("followers")) + " for followers";
+  const fTotal = sum(audit.follows.buckets);
+  fact("Follows audited", fmt.format(fTotal), fmt.format(labelled("follows")) + " labelled (" + (fTotal ? pct((labelled("follows") / fTotal) * 100) : "0%") + ")");
+  const rTotal = sum(audit.followers.buckets);
+  fact("Followers audited", fmt.format(rTotal), fmt.format(labelled("followers")) + " labelled (" + (rTotal ? pct((labelled("followers") / rTotal) * 100) : "0%") + ")");
+
+  for (const d of ["follows", "followers"]) {
+    const th = audit[d].thresholds;
+    const cats = ["none", ...th.map((t, i) => (th[i + 1] ? t + "–" + th[i + 1] + "%" : t + "%+"))];
+    const values = [audit[d].buckets[0] ?? 0, ...th.map((t) => audit[d].buckets[t] ?? 0)];
+    const short = ["none", ...th.map((t) => t + "%")];
+    columns($("buckets-" + d), { cats, short, values });
+    tableView($("buckets-" + d + "-table"), ["Bucket", "Accounts"], cats.map((c, i) => [c, fmt.format(values[i])]));
+  }
+
+  const pts = audit.scatter ?? [];
+  if (!pts.length) $("scatter").replaceChildren(el("div", { class: "empty", text: "No accounts audited in both directions yet" }));
+  else scatter($("scatter"), { points: pts });
+  tableView($("scatter-table"), ["Account", "Follows taken down", "Followers taken down"],
+    [...pts].sort((a, b) => b.follows - a.follows).slice(0, 500).map((p) => [p.did, pct(p.follows), pct(p.followers)]));
+}
+
+// ---------- Leaderboards ----------
+let audit = null, board = "follows";
+async function renderBoard() {
+  const host = $("board");
+  for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", b.dataset.tab === board ? "true" : "false");
+  if (board === "replyrefs") return renderReplyrefs(host);
+  if (!audit) { host.replaceChildren(el("div", { class: "empty", text: "loading…" })); return; }
+  const view = audit[board];
+  const profs = await profiles(view.accounts.map((a) => a.did));
+  if (board !== host.dataset.want) return;
+  const visible = view.accounts.filter((a) => profs.get(a.did));
+  const gone = view.accounts.length - visible.length;
+  if (!visible.length) { host.replaceChildren(el("div", { class: "empty", text: "Nobody audited yet" })); return; }
+  const max = Math.max(...visible.map((a) => a.pct), 1);
+  const rows = el("div", { class: "rows" });
+  visible.slice(0, 100).forEach((a, i) => {
+    const p = profs.get(a.did);
+    rows.append(el("div", { class: "lrow" },
+      el("span", { class: "rank", text: String(i + 1) }),
+      p.avatar ? el("img", { src: p.avatar, alt: "", loading: "lazy" }) : el("div", { class: "ph" }),
+      el("div", { class: "who" },
+        el("a", { href: profileUrl(a.did, p.handle), target: "_blank", rel: "noopener", text: p.displayName || p.handle }),
+        el("div", { class: "h", text: "@" + p.handle })),
+      el("div", { class: "score" },
+        el("div", { class: "pct", text: pct(a.pct) }),
+        el("div", { class: "detail", text: a.takendown + " / " + a.counted + " · " + ago(a.checkedAt) }),
+        el("div", { class: "bar" }, el("span", { style: "width:" + ((a.pct / max) * 100).toFixed(1) + "%" })))));
+  });
+  host.replaceChildren(
+    el("div", { class: "meta", style: "margin-bottom:6px", text: "Top " + Math.min(100, visible.length) + " by share taken down" + (gone ? " · " + gone + " suspended/deactivated hidden" : "") }),
+    rows);
+}
+
+// Replyrefs: the accounts carrying doesnt-know-how-replyrefs-work and the posts that tripped them.
+let replyrefs = null, rrSort = "latest", rrHideBots = false;
+const POSTS_BEFORE_COLLAPSE = 5;
+async function renderReplyrefs(host) {
+  if (!replyrefs) {
+    host.replaceChildren(el("div", { class: "empty", text: "loading…" }));
+    try {
+      const data = await getJson("/dashboard/data");
+      const profs = await profiles((data.accounts ?? []).map((a) => a.did));
+      replyrefs = (data.accounts ?? []).map((a) => ({ ...a, profile: profs.get(a.did) }));
+    } catch (e) {
+      host.replaceChildren(el("div", { class: "empty err", text: "failed to load: " + e.message })); return;
+    }
+    if (board !== "replyrefs") return;
+  }
+  const isBot = (a) => (a.profile?.labels ?? []).some((l) => l.val === "bot");
+  const live = replyrefs.filter((a) => a.profile !== null);
+  const gone = replyrefs.length - live.length;
+  const shown = rrHideBots ? live.filter((a) => !isBot(a)) : live;
+  const sorted = [...shown].sort((a, b) =>
+    rrSort === "most" && b.posts.length !== a.posts.length ? b.posts.length - a.posts.length : a.labelledAt < b.labelledAt ? 1 : -1);
+
+  const status = el("span", { class: "status", "aria-live": "polite" });
+  const btn = (text, pressed, onclick) => el("button", { type: "button", "aria-pressed": pressed ? "true" : "false", text, onclick });
+  const controls = el("div", { class: "controls" },
+    el("span", { class: "meta", text: "Sort" }),
+    btn("Latest", rrSort === "latest", () => { rrSort = "latest"; renderReplyrefs(host); }),
+    btn("Most posts", rrSort === "most", () => { rrSort = "most"; renderReplyrefs(host); }),
+    btn("Hide bots", rrHideBots, () => { rrHideBots = !rrHideBots; renderReplyrefs(host); }),
+    el("span", { class: "spacer" }), status,
+    btn("Copy profile URLs", false, async () => {
+      const urls = sorted.map((a) => profileUrl(a.did, a.profile?.handle));
+      try { await navigator.clipboard.writeText(urls.join("\n")); status.textContent = "copied " + urls.length; }
+      catch { status.textContent = "copy failed"; }
+    }));
+  const postRow = (p, handle) => {
+    const m = p.uri.match(/^at:\/\/([^/]+)\/app\.bsky\.feed\.post\/(.+)$/);
+    const url = m ? "https://bsky.app/profile/" + profileId(m[1], handle) + "/post/" + m[2] : null;
+    return el("div", { class: "post" }, el("span", { class: "mono", text: p.uri }),
+      el("span", { class: "meta" }, new Date(p.labelledAt).toLocaleString(), url ? " · " : null, url ? el("a", { href: url, target: "_blank", rel: "noopener", text: "open" }) : null));
+  };
+  const list = el("div");
+  for (const a of sorted) {
+    const handle = a.profile?.handle;
+    const who = handle
+      ? el("span", {}, el("a", { class: "who", href: profileUrl(a.did, handle), target: "_blank", rel: "noopener", text: "@" + handle }), " ", el("span", { class: "mono meta", text: a.did }))
+      : el("span", { class: "mono", text: a.did });
+    const posts = el("div", { class: "posts" }, ...a.posts.slice(0, POSTS_BEFORE_COLLAPSE).map((p) => postRow(p, handle)));
+    const more = a.posts.length > POSTS_BEFORE_COLLAPSE
+      ? el("details", { class: "more" }, el("summary", { text: "show " + (a.posts.length - POSTS_BEFORE_COLLAPSE) + " more" }),
+          el("div", { class: "posts" }, ...a.posts.slice(POSTS_BEFORE_COLLAPSE).map((p) => postRow(p, handle))))
+      : null;
+    list.append(el("div", { class: "account" },
+      el("div", { class: "account-head" }, who,
+        el("span", { class: "meta", text: a.posts.length + " post" + (a.posts.length === 1 ? "" : "s") + " · labelled " + new Date(a.labelledAt).toLocaleString() + (a.expiresAt ? " · expires " + new Date(a.expiresAt).toLocaleDateString() : "") })),
+      a.posts.length ? posts : el("div", { class: "meta", text: "no currently-labelled posts (may have expired or been negated)" }),
+      more));
+  }
+  host.replaceChildren(
+    el("div", { class: "meta", style: "margin-bottom:8px", text: shown.length + " labelled account" + (shown.length === 1 ? "" : "s") + (gone || (rrHideBots && live.length - shown.length) ? " (" + [gone ? gone + " suspended/deactivated" : "", rrHideBots && live.length - shown.length ? (live.length - shown.length) + " bots" : ""].filter(Boolean).join(", ") + " hidden)" : "") }),
+    controls,
+    shown.length ? list : el("div", { class: "empty", text: "no labelled accounts right now" }));
+}
+
+document.querySelector(".tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-tab]");
+  if (!b) return;
+  board = b.dataset.tab;
+  $("board").dataset.want = board;
+  history.replaceState(null, "", "#" + board);
+  renderBoard();
+});
+
+// ---------- Boot ----------
+async function boot() {
+  const hash = location.hash.slice(1);
+  if (["follows", "followers", "replyrefs"].includes(hash)) board = hash;
+  $("board").dataset.want = board;
+  renderBoard();
+  for (const c of document.querySelectorAll(".chart")) ro.observe(c);
+
+  const [stats, auditRes] = await Promise.allSettled([getJson("/dashboard/stats"), getJson("/dashboard/follows")]);
+  if (stats.status === "fulfilled") {
+    renderLabels(stats.value);
+    const me = await profile(stats.value.did);
+    if (me) {
+      $("title").textContent = me.displayName || me.handle;
+      document.title = (me.displayName || me.handle) + " · dashboard";
+      $("handle").replaceChildren(el("a", { href: profileUrl(me.did, me.handle), target: "_blank", rel: "noopener", text: "@" + me.handle }));
+      if (me.avatar) $("avatar").replaceWith(el("img", { src: me.avatar, alt: "" }));
+    } else $("handle").textContent = stats.value.did;
+    $("updated").textContent = "label stats " + ago(stats.value.generatedAt);
+  } else {
+    $("labels-chart").replaceChildren(el("div", { class: "empty err", text: "label stats unavailable: " + stats.reason.message }));
+    $("handle").textContent = "";
+  }
+  if (auditRes.status === "fulfilled") {
+    audit = auditRes.value;
+    renderAudit(audit);
+    renderListifications(audit);
+    if (board !== "replyrefs") renderBoard();
+    $("updated").textContent += (stats.status === "fulfilled" ? " · " : "") + "audit data " + ago(audit.generatedAt);
+  } else {
+    const msg = "audit data unavailable: " + auditRes.reason.message;
+    for (const id of ["pipeline-chart", "buckets-follows", "buckets-followers", "scatter"]) $(id).replaceChildren(el("div", { class: "empty err", text: msg }));
+    $("listifications").replaceChildren(el("div", { class: "empty err", text: msg }));
+    if (board !== "replyrefs") $("board").replaceChildren(el("div", { class: "empty err", text: msg }));
+  }
+}
+boot();
+</script>
+</body>
+</html>

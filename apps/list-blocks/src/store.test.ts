@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { foldEvent, parseListRef } from "./fold.ts";
+import { ListBlockStore, type BlockOp } from "./store.ts";
+
+const A = "at://did:plc:owner/app.bsky.graph.list/aaa";
+const B = "at://did:plc:owner/app.bsky.graph.list/bbb";
+
+const put = (did: string, rkey: string, list: string): BlockOp => ({ op: "put", did, rkey, list });
+const del = (did: string, rkey: string): BlockOp => ({ op: "delete", did, rkey });
+
+test("counts distinct subscribers per list", () => {
+  const s = new ListBlockStore(":memory:");
+  s.apply([put("did:plc:x", "1", A), put("did:plc:y", "1", A), put("did:plc:x", "2", A), put("did:plc:x", "3", B)], 10);
+  assert.equal(s.subscribers(A), 2);
+  assert.equal(s.subscribers(B), 1);
+  assert.deepEqual(s.top(10), [{ uri: A, subscribers: 2 }, { uri: B, subscribers: 1 }]);
+  assert.equal(s.cursor(), 10);
+
+  // x still has rkey 2 on A after deleting rkey 1.
+  s.apply([del("did:plc:x", "1")], 11);
+  assert.equal(s.subscribers(A), 2);
+  s.apply([del("did:plc:x", "2")], 12);
+  assert.equal(s.subscribers(A), 1);
+  assert.deepEqual(s.totals(), { lists: 2, subscriptions: 2 });
+});
+
+test("updates move a subscription, repeats are no-ops", () => {
+  const s = new ListBlockStore(":memory:");
+  s.apply([put("did:plc:x", "1", A), put("did:plc:x", "1", A)], 1);
+  assert.equal(s.subscribers(A), 1);
+  s.apply([put("did:plc:x", "1", B)], 2);
+  assert.equal(s.subscribers(A), 0);
+  assert.equal(s.subscribers(B), 1);
+  assert.deepEqual(s.top(10), [{ uri: B, subscribers: 1 }]);
+  s.apply([del("did:plc:x", "missing")], 3);
+  assert.equal(s.subscribers(B), 1);
+});
+
+test("dropping an account removes all its subscriptions", () => {
+  const s = new ListBlockStore(":memory:");
+  s.apply([put("did:plc:x", "1", A), put("did:plc:x", "2", A), put("did:plc:x", "3", B), put("did:plc:y", "1", A)], 1);
+  s.apply([{ op: "drop-account", did: "did:plc:x" }], 2);
+  assert.equal(s.subscribers(A), 1);
+  assert.equal(s.subscribers(B), 0);
+  assert.deepEqual(s.totals(), { lists: 1, subscriptions: 1 });
+});
+
+test("a failed batch leaves data and cursor untouched", () => {
+  const s = new ListBlockStore(":memory:");
+  s.apply([put("did:plc:x", "1", A)], 5);
+  const bad = { op: "put", did: "did:plc:y", rkey: "1", list: null } as unknown as BlockOp;
+  assert.throws(() => s.apply([put("did:plc:z", "1", A), bad], 6));
+  assert.equal(s.subscribers(A), 1);
+  assert.equal(s.cursor(), 5);
+});
+
+test("foldEvent follows Jetstream's fold rules", () => {
+  const commit = (operation: string, record?: unknown) => ({
+    kind: "commit",
+    did: "did:plc:x",
+    commit: { operation, collection: "app.bsky.graph.listblock", rkey: "r", record },
+  });
+  assert.deepEqual(foldEvent(commit("create", { subject: A })), put("did:plc:x", "r", A));
+  assert.deepEqual(foldEvent(commit("update", { subject: B })), put("did:plc:x", "r", B));
+  assert.deepEqual(foldEvent(commit("delete")), del("did:plc:x", "r"));
+  assert.deepEqual(foldEvent(commit("create", { subject: "nonsense" })), del("did:plc:x", "r"));
+  assert.deepEqual(foldEvent({ kind: "account", did: "did:plc:x", account: { active: false, status: "deleted" } }), {
+    op: "drop-account",
+    did: "did:plc:x",
+  });
+  assert.equal(foldEvent({ kind: "account", did: "did:plc:x", account: { active: false, status: "takendown" } }), undefined);
+  assert.deepEqual(foldEvent({ kind: "sync", did: "did:plc:x" }), { op: "drop-account", did: "did:plc:x" });
+  assert.equal(foldEvent({ kind: "identity", did: "did:plc:x" }), undefined);
+});
+
+test("parseListRef accepts URIs and web links", () => {
+  assert.deepEqual(parseListRef(` ${A} `), { kind: "uri", uri: A });
+  assert.deepEqual(parseListRef("https://bsky.app/profile/did:plc:owner/lists/aaa"), { kind: "uri", uri: A });
+  assert.deepEqual(parseListRef("https://bsky.app/profile/Alice.bsky.social/lists/aaa/"), {
+    kind: "handle",
+    handle: "alice.bsky.social",
+    rkey: "aaa",
+  });
+  assert.deepEqual(parseListRef("at://alice.test/app.bsky.graph.list/aaa"), {
+    kind: "handle",
+    handle: "alice.test",
+    rkey: "aaa",
+  });
+  assert.equal(parseListRef("https://bsky.app/profile/alice.test/post/aaa"), undefined);
+  assert.equal(parseListRef("hello"), undefined);
+});

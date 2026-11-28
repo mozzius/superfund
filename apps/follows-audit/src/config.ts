@@ -46,6 +46,18 @@ export function loadConfig() {
     /** Wait this long after an unmatched unfollow before asking the AppView. */
     followerCheckDelayMs: num("FOLLOWER_CHECK_DELAY_SECONDS", 60) * 1000,
 
+    /**
+     * Mirroring "follows X" labels onto lists owned by the labeler account.
+     * Off unless LABELER_IDENTIFIER and LABELER_PASSWORD (an app password) are
+     * set. PDS writes are capped at 35,000 points/day (a create costs 3), so
+     * the default of 450 creates/hour (32,400/day) leaves headroom.
+     */
+    labelerIdentifier: process.env.LABELER_IDENTIFIER ?? process.env.LABELER_DID,
+    labelerPassword: process.env.LABELER_PASSWORD,
+    labelerEntryway: process.env.LABELER_PDS,
+    listWritesPerHour: num("LIST_WRITES_PER_HOUR", 450),
+    listImportMs: num("LIST_IMPORT_DAYS", 7) * DAY_MS,
+
     activeTtlMs: num("ACTIVE_STATUS_TTL_DAYS", 7) * DAY_MS,
     inactiveTtlMs: num("INACTIVE_STATUS_TTL_DAYS", 30) * DAY_MS,
     concurrency: num("WORKER_CONCURRENCY", 2),

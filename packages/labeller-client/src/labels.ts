@@ -55,6 +55,11 @@ export interface FollowerOfLabel {
   val: string;
   name: string;
   description: string;
+  /**
+   * Optional list (owned by the labeler account) kept in sync with the
+   * label: every labelled follower gets a list item, removed on unfollow.
+   */
+  listUri?: string;
 }
 
 export const FOLLOWER_OF_LABELS: readonly FollowerOfLabel[] = [
@@ -64,5 +69,6 @@ export const FOLLOWER_OF_LABELS: readonly FollowerOfLabel[] = [
     val: "listifications-user",
     name: "Listifications user",
     description: "Follows @listifications.app.",
+    listUri: "at://did:plc:6ebfnuunfngxfw3rth3ewojw/app.bsky.graph.list/3n3ehdvbptx2j",
   },
 ];

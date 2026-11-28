@@ -170,6 +170,8 @@ const makeStats = () => ({
   /** Already queued from the other source (or an earlier event) within the dedup window. */
   takedownsDuplicate: 0,
   takedownsDropped: 0,
+  /** Distinct takedowns queued for fan-out (after dedup). */
+  takedownsQueued: 0,
   fannedOut: 0,
   hits: 0,
   evaluated: 0,
@@ -188,6 +190,7 @@ let stopping = false;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function countQueued(result: TakedownQueueResult) {
+  if (result === "queued") stats.takedownsQueued++;
   if (result === "duplicate") stats.takedownsDuplicate++;
   if (result === "dropped") stats.takedownsDropped++;
 }
@@ -509,6 +512,22 @@ const heartbeat = setInterval(() => {
   followerLabeller.stats = { labelled: 0, unlabelled: 0, pages: 0, checks: 0 };
   const l = followerListSyncer?.stats;
   if (followerListSyncer) followerListSyncer.stats = { created: 0, deleted: 0, importPages: 0 };
+  try {
+    store.recordMinute({
+      takedowns: s.takedownsQueued,
+      fannedOut: s.fannedOut,
+      evaluated: s.evaluated,
+      labelled: s.labelled,
+      cleared: s.cleared,
+      errors: s.errors,
+      followerLabelled: f.labelled,
+      followerUnlabelled: f.unlabelled,
+      listCreated: l?.created ?? 0,
+      listDeleted: l?.deleted ?? 0,
+    });
+  } catch (err) {
+    console.error("[stats] failed to record minute", err);
+  }
   for (const target of FOLLOWER_OF_LABELS) {
     const c = followerLabelStore.counts(target.subject);
     const b = followerLabelStore.getBackfill(target.subject);
@@ -564,7 +583,33 @@ process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 
 const port = Number(process.env.PORT ?? 14833);
-const dataServer = createDataServer(store, internalApiKey, () => lastStats);
+const dataServer = createDataServer(store, internalApiKey, () => lastStats, () =>
+  FOLLOWER_OF_LABELS.map((t) => {
+    const backfill = followerLabelStore.getBackfill(t.subject);
+    const listImport = followerLabelStore.getListImport(t.subject);
+    return {
+      val: t.val,
+      name: t.name,
+      handle: t.handle,
+      subject: t.subject,
+      listUri: t.listUri ?? null,
+      ...followerLabelStore.counts(t.subject),
+      backfill: {
+        pass: backfill.pass,
+        inProgress: backfill.inProgress,
+        completedAt: backfill.completedAtMs ? new Date(backfill.completedAtMs).toISOString() : null,
+      },
+      list: t.listUri
+        ? {
+            enabled: !!followerListSyncer,
+            writesPerHour: config.listWritesPerHour,
+            importInProgress: listImport.inProgress,
+            ...followerLabelStore.listCounts(t.subject),
+          }
+        : null,
+    };
+  }),
+);
 dataServer.listen(port, "::", () => console.log(`data server listening on :${port}`));
 
 connect();

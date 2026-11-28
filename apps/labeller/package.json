@@ -18,6 +18,7 @@
     "zod": "^4.3.0"
   },
   "devDependencies": {
+    "@libsql/client": "0.14.0",
     "@types/node": "^22.0.0",
     "typescript": "^5.6.0"
   }

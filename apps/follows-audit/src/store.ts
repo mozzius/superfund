@@ -46,6 +46,8 @@ export interface AuditStoreOptions {
 }
 
 const CURSOR_KEY = "jetstream_cursor";
+/** How long per-minute dashboard counters are kept. */
+const STATS_HISTORY_MS = 14 * 86_400_000;
 
 export type TakedownQueueResult = "queued" | "duplicate" | "dropped";
 
@@ -126,6 +128,12 @@ export class AuditStore {
       ) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS candidates_by_hits ON candidates (hits);
       CREATE INDEX IF NOT EXISTS candidates_by_last_hit ON candidates (last_hit_ms);
+
+      -- Per-minute activity counters, for the dashboard's charts.
+      CREATE TABLE IF NOT EXISTS stats_minutes (
+        minute_ms INTEGER PRIMARY KEY,
+        stats TEXT NOT NULL
+      );
 
       CREATE TABLE IF NOT EXISTS metadata (
         key TEXT PRIMARY KEY,
@@ -387,6 +395,64 @@ export class AuditStore {
     return { did: row.did, hits: Number(row.hits) };
   }
 
+  // --- Dashboard history.
+
+  /** Record one minute's counters (keyed to the start of the minute). */
+  recordMinute(stats: Record<string, number>): void {
+    const minute = Math.floor(this.#now() / 60_000) * 60_000;
+    this.#db
+      .prepare(
+        "INSERT INTO stats_minutes (minute_ms, stats) VALUES (?, ?) ON CONFLICT (minute_ms) DO UPDATE SET stats = excluded.stats",
+      )
+      .run(minute, JSON.stringify(stats));
+  }
+
+  /** Counters summed per hour since `sinceMs`, oldest first; missing hours are absent. */
+  hourly(sinceMs: number): { hourMs: number; stats: Record<string, number> }[] {
+    const rows = this.#db
+      .prepare("SELECT minute_ms, stats FROM stats_minutes WHERE minute_ms >= ? ORDER BY minute_ms")
+      .all(sinceMs) as { minute_ms: number; stats: string }[];
+    const hours = new Map<number, Record<string, number>>();
+    for (const row of rows) {
+      const hour = Math.floor(Number(row.minute_ms) / 3_600_000) * 3_600_000;
+      const sum = hours.get(hour) ?? {};
+      for (const [k, v] of Object.entries(JSON.parse(row.stats) as Record<string, number>)) {
+        if (typeof v === "number") sum[k] = (sum[k] ?? 0) + v;
+      }
+      hours.set(hour, sum);
+    }
+    return [...hours].map(([hourMs, stats]) => ({ hourMs, stats }));
+  }
+
+  /**
+   * Accounts with both a follows and a followers evaluation: share of each
+   * taken down, most recently evaluated first.
+   */
+  bothDirections(limit: number): { did: string; follows: number; followers: number }[] {
+    const rows = this.#db
+      .prepare(`
+        SELECT a.did,
+               CAST(a.takendown AS REAL) / a.counted AS follows,
+               CAST(b.takendown AS REAL) / b.counted AS followers
+        FROM evaluations a
+        JOIN evaluations b ON b.did = a.did AND b.direction = 'followers'
+        WHERE a.direction = 'follows' AND a.counted > 0 AND b.counted > 0
+          AND a.evaluated_at_ms > ?
+        ORDER BY a.evaluated_at_ms DESC
+        LIMIT ?
+      `)
+      .all(this.#now() - this.#opts.evaluationTtlMs, limit) as {
+      did: string;
+      follows: number;
+      followers: number;
+    }[];
+    return rows.map((r) => ({
+      did: String(r.did),
+      follows: Math.round(Number(r.follows) * 10000) / 100,
+      followers: Math.round(Number(r.followers) * 10000) / 100,
+    }));
+  }
+
   // --- Misc.
 
   /** A stream cursor (the Jetstream one unless `key` says otherwise). */
@@ -418,7 +484,8 @@ export class AuditStore {
       run(
         "DELETE FROM takedown_triggers WHERE triggered_at_ms <= ?",
         now - this.#opts.takedownDedupMs,
-      )
+      ) +
+      run("DELETE FROM stats_minutes WHERE minute_ms <= ?", now - STATS_HISTORY_MS)
     );
   }
 

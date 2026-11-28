@@ -188,3 +188,28 @@ test("cursors round-trip, keyed by stream", () => {
   assert.equal(store.loadCursor(), 12345);
   assert.equal(store.loadCursor("mod_labels_cursor"), 678);
 });
+
+test("per-minute counters roll up by hour and prune after two weeks", () => {
+  const { store, advance } = makeStore();
+  const start = Math.floor((1_000 * DAY) / 3_600_000) * 3_600_000;
+  store.recordMinute({ evaluated: 2, takedowns: 1 });
+  advance(60_000);
+  store.recordMinute({ evaluated: 3 });
+  advance(3_600_000);
+  store.recordMinute({ evaluated: 5 });
+  const hours = store.hourly(0);
+  assert.equal(hours.length, 2);
+  assert.deepEqual(hours[0], { hourMs: start, stats: { evaluated: 5, takedowns: 1 } });
+  assert.equal(hours[1]!.stats.evaluated, 5);
+  advance(15 * DAY);
+  store.prune();
+  assert.deepEqual(store.hourly(0), []);
+});
+
+test("bothDirections pairs follows and followers shares", () => {
+  const { store } = makeStore();
+  store.saveEvaluation({ ...evaluation("did:a"), counted: 200, takendown: 20 });
+  store.saveEvaluation({ ...evaluation("did:a"), direction: "followers", counted: 100, takendown: 30 });
+  store.saveEvaluation({ ...evaluation("did:only-follows"), counted: 100, takendown: 1 });
+  assert.deepEqual(store.bothDirections(10), [{ did: "did:a", follows: 10, followers: 30 }]);
+});

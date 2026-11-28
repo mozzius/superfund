@@ -80,6 +80,7 @@ await ensureIndexes(labeler);
 
 registerDashboardRoutes(labeler, {
   followsAuditUrl: process.env.FOLLOWS_AUDIT_URL,
+  listBlocksUrl: process.env.LIST_BLOCKS_URL,
   internalApiKey,
 });
 

@@ -1,4 +1,5 @@
 import type { LabelerServer } from "@skyware/labeler";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import { dashboardHtml } from "./dashboard-html.ts";
 import { computeLabelStats, type LabelStats, type SqlRunner } from "./label-stats.ts";
 
@@ -32,6 +33,8 @@ const POST_LABEL = "fucked-up-replyref";
 export interface DashboardOptions {
   /** follows-audit's internal base URL; the follows tab is empty without it. */
   followsAuditUrl?: string;
+  /** list-blocks' internal base URL; /lists is proxied to it. */
+  listBlocksUrl?: string;
   internalApiKey: string;
 }
 
@@ -66,6 +69,30 @@ export function registerDashboardRoutes(server: LabelerServer, opts: DashboardOp
       return reply.code(502).send({ error: "couldn't reach follows-audit" });
     }
   });
+
+  // The list subscriber dashboard lives in apps/list-blocks (its own DB and
+  // volume); /lists and everything under it is passed through.
+  const proxyLists = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!opts.listBlocksUrl) {
+      return reply.code(503).type("text/plain").send("LIST_BLOCKS_URL is not set");
+    }
+    try {
+      const res = await fetch(`${opts.listBlocksUrl.replace(/\/$/, "")}${req.url}`, {
+        headers: { authorization: `Bearer ${opts.internalApiKey}` },
+        signal: AbortSignal.timeout(20_000),
+      });
+      return reply
+        .code(res.status)
+        .header("cache-control", "no-store")
+        .type(res.headers.get("content-type") ?? "application/octet-stream")
+        .send(Buffer.from(await res.arrayBuffer()));
+    } catch (err) {
+      console.error("[dashboard] list-blocks fetch failed", err);
+      return reply.code(502).type("text/plain").send("couldn't reach list-blocks");
+    }
+  };
+  app.get("/lists", proxyLists);
+  app.get("/lists/*", proxyLists);
 
   // The dashboard lives at the root; /dashboard is kept as a redirect (the
   // browser carries any #tab fragment across it).

@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mod List Subscribers</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+    --grid: #e7e7e7; --ring: rgba(11, 11, 11, 0.10); --wash: rgba(11, 11, 11, 0.04);
+    --link: #1b64be; --critical: #dc3c3d; --s1: #257de0; --track: #cce3fd;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --ring: rgba(255, 255, 255, 0.10); --wash: rgba(255, 255, 255, 0.05);
+      --link: #6aabf1; --s1: #338ced; --track: #0f4a96;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --ring: rgba(255, 255, 255, 0.10); --wash: rgba(255, 255, 255, 0.05);
+    --link: #6aabf1; --s1: #338ced; --track: #0f4a96;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--page); }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color: var(--link); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  main { max-width: 960px; margin: 0 auto; padding: 28px 16px 80px; }
+  header { margin-bottom: 20px; }
+  h1 { font-size: 20px; margin: 0; font-weight: 650; }
+  .sub { color: var(--ink-2); font-size: 13px; }
+  .card { background: var(--surface); border-radius: 12px; box-shadow: 0 0 0 1px var(--ring); padding: 18px 20px; margin-bottom: 16px; min-width: 0; }
+  .card h2 { font-size: 15px; margin: 0 0 4px; font-weight: 650; }
+  .desc { color: var(--ink-2); font-size: 12.5px; margin: 0 0 14px; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 16px; }
+  .tiles .card { margin-bottom: 0; }
+  .tile .label { color: var(--ink-2); font-size: 12px; }
+  .tile .value { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tile .note { color: var(--ink-2); font-size: 12px; }
+  @media (max-width: 640px) { .tiles { grid-template-columns: 1fr; } }
+  form { display: flex; gap: 8px; }
+  input[type=text] { flex: 1; min-width: 0; font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--grid); background: var(--page); color: var(--ink); }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 0; background: var(--ink); color: var(--surface); cursor: pointer; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .result { margin-top: 14px; }
+  .result:empty { display: none; }
+  .error { color: var(--critical); }
+  .big { font-size: 32px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .row { display: grid; grid-template-columns: 32px 40px minmax(0, 1fr) minmax(90px, 160px); gap: 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--grid); }
+  .row:first-child { border-top: 0; }
+  .rank { color: var(--ink-2); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+  .avatar { width: 40px; height: 40px; border-radius: 8px; background: var(--grid); object-fit: cover; display: block; }
+  .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { color: var(--ink-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .count { text-align: right; font-variant-numeric: tabular-nums; }
+  .count b { font-weight: 650; }
+  .bar { height: 4px; background: var(--track); border-radius: 2px; margin-top: 4px; overflow: hidden; }
+  .bar span { display: block; height: 100%; background: var(--s1); border-radius: 2px; }
+  .lookup-list { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 14px; align-items: center; }
+  .lookup-list .avatar { width: 48px; height: 48px; }
+  .empty { color: var(--ink-2); padding: 12px 0; }
+  .tag { display: inline-block; font-size: 11px; color: var(--ink-2); background: var(--wash); border-radius: 4px; padding: 0 5px; margin-left: 4px; vertical-align: 1px; }
+  @media (max-width: 520px) {
+    .row { grid-template-columns: 24px 32px minmax(0, 1fr) 80px; gap: 8px; }
+    .avatar { width: 32px; height: 32px; }
+    .lookup-list { grid-template-columns: 40px minmax(0, 1fr); }
+    .lookup-list .count { grid-column: 1 / -1; text-align: left; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Mod list subscribers</h1>
+    <div class="sub">Every <code>app.bsky.graph.listblock</code> record on the network, backfilled from the Jetstream v2 archive and kept live. A subscriber is an account blocking everyone on the list via a subscription. Mutes are private and aren't counted.</div>
+  </header>
+
+  <section class="tiles">
+    <div class="card tile"><div class="label">Lists with subscribers</div><div class="value" id="t-lists">–</div></div>
+    <div class="card tile"><div class="label">Subscriptions</div><div class="value" id="t-subs">–</div><div class="note">distinct account × list pairs</div></div>
+    <div class="card tile"><div class="label">Backfill</div><div class="value" id="t-sync">–</div><div class="note" id="t-sync-note"></div></div>
+  </section>
+
+  <section class="card">
+    <h2>Look up a list</h2>
+    <p class="desc">Paste a list link (bsky.app/profile/…/lists/…) or an at:// list URI.</p>
+    <form id="lookup">
+      <input type="text" id="lookup-input" placeholder="https://bsky.app/profile/handle/lists/3k…" autocomplete="off" aria-label="List link or URI" />
+      <button type="submit" id="lookup-btn">Count</button>
+    </form>
+    <div class="result" id="lookup-result" aria-live="polite"></div>
+  </section>
+
+  <section class="card">
+    <h2>Most subscribed lists</h2>
+    <p class="desc" id="top-desc">Top 100 by subscribers.</p>
+    <div id="top"><div class="empty">Loading…</div></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => (n ?? 0).toLocaleString();
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "text") e.textContent = v;
+    else if (v !== undefined && v !== null) e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k !== null && k !== undefined) e.append(k);
+  return e;
+};
+
+function listLink(uri, meta) {
+  const [, , did, , rkey] = uri.split("/");
+  const actor = meta?.creator?.handle && meta.creator.handle !== "handle.invalid" ? meta.creator.handle : did;
+  return `https://bsky.app/profile/${actor}/lists/${rkey}`;
+}
+
+function avatar(meta) {
+  return meta?.avatar ? el("img", { class: "avatar", src: meta.avatar, alt: "", loading: "lazy" }) : el("div", { class: "avatar" });
+}
+
+function title(uri, meta) {
+  const name = meta?.name || (meta?.status === "missing" ? "Deleted or hidden list" : uri.split("/").pop());
+  const a = el("a", { href: listLink(uri, meta), target: "_blank", rel: "noopener", text: name });
+  const wrap = el("div", { class: "name" }, a);
+  if (meta?.purpose && meta.purpose !== "app.bsky.graph.defs#modlist") {
+    wrap.append(el("span", { class: "tag", text: meta.purpose.split("#").pop() }));
+  }
+  if (meta?.status === "missing") wrap.append(el("span", { class: "tag", text: "not on AppView" }));
+  return wrap;
+}
+
+function byline(uri, meta) {
+  const did = uri.split("/")[2];
+  const who = meta?.creator?.handle ? "@" + meta.creator.handle : did;
+  const items = meta?.itemCount != null ? ` · ${fmt(meta.itemCount)} accounts on list` : "";
+  return el("div", { class: "meta", text: `by ${who}${items}` });
+}
+
+function renderStatus(s) {
+  $("t-lists").textContent = fmt(s.lists);
+  $("t-subs").textContent = fmt(s.subscriptions);
+  if (!s.eventTime) {
+    $("t-sync").textContent = "Starting";
+    $("t-sync-note").textContent = s.ingest?.lastError ? "Last error: " + s.ingest.lastError : "Waiting for the first events";
+  } else if (s.lagSeconds < 300) {
+    $("t-sync").textContent = "Live";
+    $("t-sync-note").textContent = `${s.lagSeconds}s behind the network`;
+  } else {
+    $("t-sync").textContent = new Date(s.eventTime).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+    $("t-sync-note").textContent = "Replaying the archive; counts are partial until caught up";
+  }
+}
+
+async function loadTop() {
+  try {
+    const res = await fetch("/lists/top.json?limit=100");
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    renderStatus(data.status);
+    const box = $("top");
+    box.replaceChildren();
+    if (!data.lists.length) {
+      box.append(el("div", { class: "empty", text: "No subscriptions folded yet." }));
+      return;
+    }
+    const max = data.lists[0].subscribers || 1;
+    data.lists.forEach((l, i) => {
+      const bar = el("div", { class: "bar" }, el("span", { style: `width:${(l.subscribers / max) * 100}%` }));
+      box.append(el("div", { class: "row" },
+        el("div", { class: "rank", text: String(i + 1) }),
+        avatar(l.meta),
+        el("div", { style: "min-width:0" }, title(l.uri, l.meta), byline(l.uri, l.meta)),
+        el("div", { class: "count" }, el("b", { text: fmt(l.subscribers) }), bar),
+      ));
+    });
+    $("top-desc").textContent = `Top ${data.lists.length} by subscribers · updated ${new Date(data.generatedAt).toLocaleTimeString()}`;
+  } catch (err) {
+    $("top").replaceChildren(el("div", { class: "empty error", text: "Couldn't load the top lists." }));
+  }
+}
+
+async function lookup(input) {
+  const out = $("lookup-result");
+  $("lookup-btn").disabled = true;
+  out.replaceChildren(el("div", { class: "empty", text: "Looking up…" }));
+  try {
+    const res = await fetch("/lists/lookup.json?list=" + encodeURIComponent(input));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Lookup failed");
+    renderStatus(data.status);
+    const live = data.status.lagSeconds !== null && data.status.lagSeconds < 300;
+    out.replaceChildren(el("div", { class: "lookup-list" },
+      avatar(data.meta),
+      el("div", { style: "min-width:0" }, title(data.uri, data.meta), byline(data.uri, data.meta)),
+      el("div", { class: "count" },
+        el("div", { class: "big", text: fmt(data.subscribers) }),
+        el("div", { class: "meta", text: live ? "subscribers" : "subscribers so far (backfill running)" })),
+    ));
+    const url = new URL(location.href);
+    url.searchParams.set("list", input);
+    history.replaceState(null, "", url);
+  } catch (err) {
+    out.replaceChildren(el("div", { class: "error", text: err.message }));
+  } finally {
+    $("lookup-btn").disabled = false;
+  }
+}
+
+$("lookup").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const v = $("lookup-input").value.trim();
+  if (v) lookup(v);
+});
+
+const initial = new URLSearchParams(location.search).get("list");
+if (initial) {
+  $("lookup-input").value = initial;
+  lookup(initial);
+}
+loadTop();
+setInterval(loadTop, 60_000);
+</script>
+</body>
+</html>

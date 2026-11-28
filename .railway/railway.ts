@@ -22,6 +22,7 @@ export default defineRailway(() => {
   const labellerVolume = volume("labeller-volume", { ...volumeDefaults, sizeMB: 30000 });
   const ingesterVolume = volume("ingester-volume", { ...volumeDefaults, sizeMB: 50000 });
   const followsAuditVolume = volume("follows-audit-volume", { ...volumeDefaults, sizeMB: 50000 });
+  const listBlocksVolume = volume("list-blocks-volume", { ...volumeDefaults, sizeMB: 10000 });
 
   // Railway bills cgroup memory, which includes page cache over the SQLite
   // files on each volume, so every service gets an explicit memory cap.
@@ -81,8 +82,37 @@ export default defineRailway(() => {
     volumeMounts: { "/data": followsAuditVolume },
   });
 
+  // Private only: the labeller proxies tools.mozzius.dev/lists to
+  // http://list-blocks.railway.internal:14834 (its default PORT).
+  const listBlocks = service("list-blocks", {
+    source: superfund,
+    build: {
+      buildEnvironment: "V3",
+      builder: "RAILPACK",
+      watchPatterns: ["/apps/list-blocks/**", "/pnpm-lock.yaml"],
+    },
+    start: "pnpm -F list-blocks start",
+    healthcheck: "/health",
+    healthcheckTimeout: 120,
+    deploy: {
+      restartPolicyType: "ON_FAILURE",
+      limitOverride: { containers: { memoryBytes: 750_000_000 } },
+    },
+    replicas: { [region]: 1 },
+    volumeMounts: { "/data": listBlocksVolume },
+  });
+
   return project("superfund", {
     variables: { managed: false },
-    resources: [labeller, ingester, followsAudit, labellerVolume, ingesterVolume, followsAuditVolume],
+    resources: [
+      labeller,
+      ingester,
+      followsAudit,
+      listBlocks,
+      labellerVolume,
+      ingesterVolume,
+      followsAuditVolume,
+      listBlocksVolume,
+    ],
   });
 });

@@ -8,6 +8,8 @@
  *     pnpm -F labeller label-defs [--dry-run]
  *
  * LABELER_IDENTIFIER defaults to LABELER_DID. An app password works.
+ * Does nothing if the record already matches, so it's safe to run on every
+ * push (.github/workflows/label-defs.yml does).
  * LABELER_PDS defaults to https://bsky.social.
  */
 import { FOLLOWER_OF_LABELS, TAKEDOWN_LABEL_FAMILIES, type AuditDirection } from "labeller-client";
@@ -132,13 +134,29 @@ const mergedValues = [
   ...new Set([...oldValues.filter(keep), ...definitions.map((d) => d.identifier)]),
 ];
 
+/** JSON with sorted keys, so records read back from the PDS compare equal. */
+const canonical = (v: unknown): string =>
+  JSON.stringify(v, (_k, val) =>
+    val && typeof val === "object" && !Array.isArray(val)
+      ? Object.fromEntries(Object.entries(val).sort(([a], [b]) => a.localeCompare(b)))
+      : val,
+  );
+
 console.log(`labeler ${session.did} on ${pds}`);
 for (const d of definitions) {
-  const verb = oldDefs.some((o) => o.identifier === d.identifier) ? "update" : "add   ";
+  const old = oldDefs.find((o) => o.identifier === d.identifier);
+  const verb = !old ? "add   " : canonical(old) === canonical(d) ? "same  " : "update";
   console.log(`  ${verb} ${d.identifier}  "${d.locales[0]!.name}"`);
 }
 const kept = oldDefs.filter((d) => keep(d.identifier)).map((d) => d.identifier);
 console.log(`  keep   ${kept.join(", ") || "(none)"}`);
+
+const unchanged =
+  canonical(mergedDefs) === canonical(oldDefs) && canonical(mergedValues) === canonical(oldValues);
+if (unchanged) {
+  console.log("\nno changes — the declared definitions are already up to date.");
+  process.exit(0);
+}
 
 if (dryRun) {
   console.log("\n--dry-run: not writing. Record would become:");

@@ -37,6 +37,15 @@ export function loadConfig() {
      */
     takedownDedupMs: num("TAKEDOWN_DEDUP_DAYS", 30) * DAY_MS,
 
+    /** "Follows X" labels: pace of label writes (backfill and live share it). */
+    followerLabelRps: num("FOLLOWER_LABEL_RPS", 5),
+    /** Minimum gap between getFollowers pages during a backfill pass. */
+    followerPageMs: num("FOLLOWER_PAGE_MS", 2_000),
+    /** Re-walk each target's full follower list this often. */
+    followerResyncMs: num("FOLLOWER_RESYNC_DAYS", 7) * DAY_MS,
+    /** Wait this long after an unmatched unfollow before asking the AppView. */
+    followerCheckDelayMs: num("FOLLOWER_CHECK_DELAY_SECONDS", 60) * 1000,
+
     activeTtlMs: num("ACTIVE_STATUS_TTL_DAYS", 7) * DAY_MS,
     inactiveTtlMs: num("INACTIVE_STATUS_TTL_DAYS", 30) * DAY_MS,
     concurrency: num("WORKER_CONCURRENCY", 2),

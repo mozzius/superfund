@@ -1,6 +1,7 @@
 /**
- * Adds (or updates) the follows-takendown-* and followers-takendown-* label
- * definitions on the labeler's app.bsky.labeler.service record. Other
+ * Adds (or updates) the follows-takendown-*, followers-takendown-* and
+ * "follows X" (e.g. listifications-user) label definitions on the labeler's
+ * app.bsky.labeler.service record. Other
  * definitions and the rest of the record are left untouched.
  *
  *   LABELER_IDENTIFIER=labeler.example.com LABELER_PASSWORD=xxxx \
@@ -9,7 +10,7 @@
  * LABELER_IDENTIFIER defaults to LABELER_DID. An app password works.
  * LABELER_PDS defaults to https://bsky.social.
  */
-import { TAKEDOWN_LABEL_FAMILIES, type AuditDirection } from "labeller-client";
+import { FOLLOWER_OF_LABELS, TAKEDOWN_LABEL_FAMILIES, type AuditDirection } from "labeller-client";
 
 interface LabelValueDefinition {
   identifier: string;
@@ -59,6 +60,17 @@ const definitions: LabelValueDefinition[] = (
     } satisfies LabelValueDefinition;
   }),
 );
+
+for (const target of FOLLOWER_OF_LABELS) {
+  definitions.push({
+    identifier: target.val,
+    severity: "inform",
+    blurs: "none",
+    defaultSetting: "warn",
+    adultOnly: false,
+    locales: [{ lang: "en", name: target.name, description: target.description }],
+  });
+}
 
 const dryRun = process.argv.includes("--dry-run");
 const identifier = process.env.LABELER_IDENTIFIER ?? process.env.LABELER_DID;

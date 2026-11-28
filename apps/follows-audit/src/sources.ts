@@ -277,3 +277,45 @@ export async function fetchRepoStatus(relay: Upstream, did: string): Promise<str
 function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
 }
+
+/** One page (up to 100) of an account's followers from the AppView, newest first. */
+export async function fetchFollowersPage(
+  appview: Upstream,
+  actor: string,
+  cursor?: string,
+): Promise<{ dids: string[]; cursor?: string }> {
+  const params = new URLSearchParams({ actor, limit: "100" });
+  if (cursor) params.set("cursor", cursor);
+  const data = await getJson<{ followers?: { did: string }[]; cursor?: string }>(
+    appview,
+    "/xrpc/app.bsky.graph.getFollowers",
+    params,
+    "appview",
+  );
+  return { dids: (data.followers ?? []).map((f) => f.did), cursor: data.cursor };
+}
+
+/**
+ * Whether each DID follows `actor` (max 30), via getRelationships. Gives the
+ * follow's rkey when it does, false when it doesn't, null if the AppView
+ * said nothing about that DID.
+ */
+export async function fetchFollowsActor(
+  appview: Upstream,
+  actor: string,
+  dids: string[],
+): Promise<Map<string, { rkey: string } | false | null>> {
+  if (dids.length > 30) throw new Error("getRelationships takes at most 30 others");
+  const params = new URLSearchParams({ actor });
+  for (const did of dids) params.append("others", did);
+  const data = await getJson<{
+    relationships?: { did?: string; followedBy?: string; notFound?: boolean }[];
+  }>(appview, "/xrpc/app.bsky.graph.getRelationships", params, "appview");
+  const out = new Map<string, { rkey: string } | false | null>();
+  for (const r of data.relationships ?? []) {
+    if (!r.did || r.notFound) continue;
+    const rkey = r.followedBy?.split("/").pop();
+    out.set(r.did, rkey ? { rkey } : false);
+  }
+  return out;
+}

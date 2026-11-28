@@ -46,3 +46,23 @@ export const TAKEDOWN_LABEL_FAMILIES: Record<AuditDirection, readonly TakedownLa
 export type TakedownLabelValue =
   | (typeof FOLLOWS_TAKEDOWN_LABELS)[number]["val"]
   | (typeof FOLLOWER_TAKEDOWN_LABELS)[number]["val"];
+
+/** An account label meaning "follows `handle`", kept in sync with the follow graph. */
+export interface FollowerOfLabel {
+  /** DID of the account being followed. */
+  subject: string;
+  handle: string;
+  val: string;
+  name: string;
+  description: string;
+}
+
+export const FOLLOWER_OF_LABELS: readonly FollowerOfLabel[] = [
+  {
+    subject: "did:plc:yatb2t26fw7u3c7qcacq7rje",
+    handle: "listifications.app",
+    val: "listifications-user",
+    name: "Listifications user",
+    description: "Follows @listifications.app.",
+  },
+];

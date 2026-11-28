@@ -51,6 +51,14 @@ const internalPort = Number(process.env.INTERNAL_PORT ?? 14832);
  * Name: 20–30% … 50%+ of followers taken down
  * Type: Accounts
  * Severity: Informational
+ *
+ * ID: `listifications-user`
+ * Name: Listifications user
+ * Description: Follows @listifications.app.
+ * Type: Accounts
+ * Severity: Informational
+ * Set by apps/follows-audit for every follower of listifications.app (removed
+ * on unfollow); see packages/labeller-client/src/labels.ts FOLLOWER_OF_LABELS.
  */
 
 // One-off: set COMPACT_LABELS_DB=1 for a single deploy, then unset it.

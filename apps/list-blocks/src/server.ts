@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AppView } from "./appview.ts";
+import { bucketize } from "./distribution.ts";
 import { parseListRef } from "./fold.ts";
 import type { IngestStats } from "./ingest.ts";
 import type { Progress } from "./progress.ts";
-import type { ListBlockStore, ListMeta } from "./store.ts";
+import type { ListBlockStore, ListMeta, Stream } from "./store.ts";
 
 const html = readFileSync(new URL("./lists.html", import.meta.url), "utf8");
 
@@ -13,6 +14,8 @@ const MISSING_TTL_MS = 6 * 3_600_000;
 const TOP_MAX = 500;
 const TOP_CACHE_MS = 30_000;
 const TOTALS_CACHE_MS = 60_000;
+/** The distribution is a full scan of every list; don't run it often. */
+const DISTRIBUTION_CACHE_MS = 10 * 60_000;
 
 /**
  * The /lists dashboard and its JSON. List names come from the AppView and
@@ -22,11 +25,10 @@ const TOTALS_CACHE_MS = 60_000;
 export function createListsServer(opts: {
   store: ListBlockStore;
   appview: AppView;
-  stats: IngestStats;
-  progress: () => Progress;
+  streams: Record<Stream, { stats: IngestStats; progress: () => Progress }>;
   apiKey?: string;
 }): Server {
-  const { store, appview, stats } = opts;
+  const { store, appview, streams } = opts;
 
   const queued = new Set<string>();
   let draining = false;
@@ -57,21 +59,40 @@ export function createListsServer(opts: {
     })();
   };
 
-  let totals: { at: number; body: { lists: number; subscriptions: number } } | undefined;
-  const status = () => {
-    if (!totals || Date.now() - totals.at > TOTALS_CACHE_MS) {
-      totals = { at: Date.now(), body: store.totals() };
-    }
-    const eventTime = store.lastEventTime();
+  let totals:
+    | { at: number; body: { lists: number; subscriptions: number; listRecords: number } }
+    | undefined;
+  const streamStatus = (stream: Stream) => {
+    const eventTime = store.lastEventTime(stream);
     return {
-      ...totals.body,
-      cursor: store.cursor() ?? null,
+      cursor: store.cursor(stream) ?? null,
       eventTime: eventTime ?? null,
       /** Seconds behind real time; the backfill is done once this is small. */
       lagSeconds: eventTime ? Math.max(0, Math.round((Date.now() - Date.parse(eventTime)) / 1000)) : null,
-      progress: opts.progress(),
-      ingest: stats,
+      progress: streams[stream].progress(),
+      ingest: streams[stream].stats,
     };
+  };
+  /** The subscription stream's fields stay at the top level; the list records stream is under `listsStream`. */
+  const status = () => {
+    if (!totals || Date.now() - totals.at > TOTALS_CACHE_MS) {
+      totals = { at: Date.now(), body: { ...store.totals(), listRecords: store.listCount() } };
+    }
+    return { ...totals.body, ...streamStatus("blocks"), listsStream: streamStatus("lists") };
+  };
+
+  let distribution: { at: number; body: string } | undefined;
+  const getDistribution = () => {
+    if (!distribution || Date.now() - distribution.at > DISTRIBUTION_CACHE_MS) {
+      const startedAt = Date.now();
+      const buckets = bucketize(store.subscriberCounts());
+      console.log(`[distribution] computed in ${Date.now() - startedAt}ms`);
+      distribution = {
+        at: Date.now(),
+        body: JSON.stringify({ generatedAt: new Date().toISOString(), buckets }),
+      };
+    }
+    return distribution.body;
   };
 
   let topCache: { at: number; limit: number; body: string } | undefined;
@@ -134,6 +155,8 @@ export function createListsServer(opts: {
         } else if (path === "/lists/lookup.json") {
           const { code, body } = await lookup(url.searchParams.get("list") ?? "");
           json(code, body);
+        } else if (path === "/lists/distribution.json") {
+          json(200, getDistribution());
         } else if (path === "/lists/status.json") {
           json(200, status());
         } else {

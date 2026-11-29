@@ -105,3 +105,69 @@ test("estimate gives percent and an ETA against a moving tip", async () => {
   // No rate yet: no ETA.
   assert.equal(estimate([cursor[0]!], tip, t0).etaAt, null);
 });
+
+test("list records feed the subscriber distribution", () => {
+  const s = new ListBlockStore(":memory:");
+  const lp = (rkey: string, purpose: string): BlockOp => ({ op: "list-put", did: "did:plc:owner", rkey, purpose, name: rkey });
+  s.apply([lp("aaa", "modlist"), lp("bbb", "modlist"), lp("ccc", "curatelist"), lp("ddd", "modlist")], 5, undefined, "lists");
+  s.apply([put("did:plc:x", "1", A), put("did:plc:y", "1", A), put("did:plc:z", "1", B)], 9);
+  assert.equal(s.cursor("lists"), 5);
+  assert.equal(s.cursor("blocks"), 9);
+  assert.equal(s.listCount(), 4);
+  const rows = s.subscriberCounts().sort((a, b) => a.purpose.localeCompare(b.purpose) || a.subscribers - b.subscribers);
+  assert.deepEqual(rows, [
+    { purpose: "curatelist", subscribers: 0, lists: 1 },
+    { purpose: "modlist", subscribers: 0, lists: 1 },
+    { purpose: "modlist", subscribers: 1, lists: 1 },
+    { purpose: "modlist", subscribers: 2, lists: 1 },
+  ]);
+  s.apply([{ op: "list-delete", did: "did:plc:owner", rkey: "ddd" }], 6, undefined, "lists");
+  assert.equal(s.listCount(), 3);
+});
+
+test("an account drop only clears its own stream's records", () => {
+  const s = new ListBlockStore(":memory:");
+  s.apply([{ op: "list-put", did: "did:plc:x", rkey: "l", purpose: "modlist", name: null }], 1, undefined, "lists");
+  s.apply([put("did:plc:x", "1", A)], 1);
+  s.apply([{ op: "drop-account", did: "did:plc:x" }], 2, undefined, "lists");
+  assert.equal(s.listCount(), 0);
+  assert.equal(s.subscribers(A), 1);
+  s.apply([{ op: "drop-account", did: "did:plc:x" }], 3);
+  assert.equal(s.subscribers(A), 0);
+});
+
+test("foldEvent turns list records into list ops", () => {
+  const evt = (operation: string, record?: unknown) => ({
+    kind: "commit",
+    did: "did:plc:x",
+    commit: { operation, collection: "app.bsky.graph.list", rkey: "l", record },
+  });
+  assert.deepEqual(foldEvent(evt("create", { purpose: "app.bsky.graph.defs#modlist", name: "Spam" })), {
+    op: "list-put", did: "did:plc:x", rkey: "l", purpose: "modlist", name: "Spam",
+  });
+  assert.deepEqual(foldEvent(evt("update", {})), { op: "list-put", did: "did:plc:x", rkey: "l", purpose: null, name: null });
+  assert.deepEqual(foldEvent(evt("delete")), { op: "list-delete", did: "did:plc:x", rkey: "l" });
+});
+
+test("bucketize groups exact counts into growing buckets", async () => {
+  const { bucketize } = await import("./distribution.ts");
+  const b = bucketize([
+    { purpose: "modlist", subscribers: 0, lists: 50 },
+    { purpose: "modlist", subscribers: 1, lists: 7 },
+    { purpose: "modlist", subscribers: 3, lists: 2 },
+    { purpose: "modlist", subscribers: 4, lists: 1 },
+    { purpose: "modlist", subscribers: 150, lists: 1 },
+    { purpose: "curatelist", subscribers: 0, lists: 9 },
+    { purpose: "curatelist", subscribers: 250_000, lists: 1 },
+  ]);
+  assert.deepEqual(
+    b.modlist!.map((x) => [x.label, x.lists]),
+    [
+      ["0", 50], ["1", 7], ["2", 0], ["3", 2], ["4", 1], ["5", 0], ["6", 0], ["7", 0], ["8", 0], ["9", 0],
+      ["10", 0], ["11–19", 0], ["20–49", 0], ["50–99", 0], ["100–199", 1],
+    ],
+  );
+  assert.equal(b.curatelist!.at(-1)!.label, "100,000+");
+  assert.equal(b.curatelist!.at(-1)!.lists, 1);
+  assert.equal(b.all![0]!.lists, 59);
+});

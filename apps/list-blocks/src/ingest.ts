@@ -1,6 +1,6 @@
-import { Jetstream } from "@bsky/jetstream";
-import { foldEvent, LISTBLOCK, type StreamEvent } from "./fold.ts";
-import type { BlockOp, ListBlockStore } from "./store.ts";
+import { Jetstream, type CollectionFilter } from "@bsky/jetstream";
+import { foldEvent, LIST, LISTBLOCK, type StreamEvent } from "./fold.ts";
+import type { BlockOp, ListBlockStore, Stream } from "./store.ts";
 
 export interface IngestStats {
   events: number;
@@ -15,9 +15,11 @@ export interface IngestStats {
 const FLUSH_EVENTS = 2_000;
 const FLUSH_MS = 1_000;
 
+const COLLECTIONS: Record<Stream, CollectionFilter> = { blocks: LISTBLOCK, lists: LIST };
+
 /**
- * Backfills every listblock record with Jetstream v2's replay(): it plans a
- * snapshot of the sealed archive from our cursor (or the start of the
+ * Backfills every record of one stream's collection (listblock or list)
+ * with Jetstream v2's replay(): it plans a snapshot of the sealed archive from our cursor (or the start of the
  * archive), downloads the matching blocks, then hands off to the live tail at
  * the archive tip. Events are folded into SQLite in batches, each batch
  * committed together with its cursor, so a restart resumes where it left off.
@@ -26,9 +28,11 @@ export function startIngest(opts: {
   store: ListBlockStore;
   service: string;
   apiKey?: string;
+  stream: Stream;
   signal: AbortSignal;
 }): IngestStats {
-  const { store, signal } = opts;
+  const { store, signal, stream } = opts;
+  const tag = `[ingest:${stream}]`;
   const stats: IngestStats = {
     events: 0, puts: 0, deletes: 0, accountDrops: 0, restarts: 0,
     startedAt: new Date().toISOString(),
@@ -39,12 +43,12 @@ export function startIngest(opts: {
   let pendingSeq: number | undefined;
   let pendingTime: string | undefined;
   let lastFlush = Date.now();
-  let committedSeq = store.cursor() ?? 0;
+  let committedSeq = store.cursor(stream) ?? 0;
 
   const flush = () => {
     lastFlush = Date.now();
     if (pendingSeq === undefined) return;
-    store.apply(ops, pendingSeq, pendingTime);
+    store.apply(ops, pendingSeq, pendingTime, stream);
     committedSeq = pendingSeq;
     ops = [];
     pendingSeq = undefined;
@@ -54,7 +58,7 @@ export function startIngest(opts: {
     try {
       flush();
     } catch (err) {
-      console.error("[ingest] flush failed", err);
+      console.error(`${tag} flush failed`, err);
     }
   }, FLUSH_MS);
   timer.unref();
@@ -63,7 +67,7 @@ export function startIngest(opts: {
     try {
       flush();
     } catch (err) {
-      console.error("[ingest] final flush failed", err);
+      console.error(`${tag} final flush failed`, err);
     }
   });
 
@@ -72,17 +76,17 @@ export function startIngest(opts: {
       // Whatever didn't commit is replayed from the stored cursor.
       ops = [];
       pendingSeq = undefined;
-      committedSeq = store.cursor() ?? 0;
+      committedSeq = store.cursor(stream) ?? 0;
       const afterSeq = committedSeq;
-      console.log(`[ingest] replay from seq ${afterSeq}${afterSeq === 0 ? " (start of archive)" : ""}`);
+      console.log(`${tag} replay from seq ${afterSeq}${afterSeq === 0 ? " (start of archive)" : ""}`);
       try {
         for await (const evt of jetstream.replay({
-          collections: [LISTBLOCK],
+          collections: [COLLECTIONS[stream]],
           kinds: ["commit", "account", "sync"],
           afterSeq,
           signal,
-          onError: (err) => console.warn(`[ingest] recoverable: ${err.message}`),
-          onInfo: (info) => console.log(`[ingest] info ${info.name}: ${info.message ?? ""}`),
+          onError: (err) => console.warn(`${tag} recoverable: ${err.message}`),
+          onInfo: (info) => console.log(`${tag} info ${info.name}: ${info.message ?? ""}`),
         })) {
           // Replay is at-least-once; anything at or below a committed seq is a repeat.
           if (evt.seq <= (pendingSeq ?? committedSeq)) continue;
@@ -99,15 +103,15 @@ export function startIngest(opts: {
           if (ops.length >= FLUSH_EVENTS || Date.now() - lastFlush >= FLUSH_MS) flush();
         }
         flush();
-        if (!signal.aborted) console.warn("[ingest] replay ended; restarting");
+        if (!signal.aborted) console.warn(`${tag} replay ended; restarting`);
       } catch (err) {
         if (signal.aborted) break;
         stats.lastError = err instanceof Error ? err.message : String(err);
-        console.error("[ingest] replay failed", err);
+        console.error(`${tag} replay failed`, err);
         try {
           flush();
         } catch (flushErr) {
-          console.error("[ingest] flush after failure failed", flushErr);
+          console.error(`${tag} flush after failure failed`, flushErr);
         }
       }
       if (signal.aborted) break;

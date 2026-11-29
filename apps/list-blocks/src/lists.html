@@ -44,12 +44,29 @@
   .tile .note { color: var(--ink-2); font-size: 12px; }
   @media (max-width: 640px) { .tiles { grid-template-columns: 1fr; } }
   .progress[hidden] { display: none; }
+  .p-row + .p-row { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--grid); }
+  .p-row[hidden] { display: none; }
+  .progress-head h3 { font-size: 13px; margin: 0; font-weight: 600; }
   .progress-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
   .progress-head .pct { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
   .progress-track { height: 10px; background: var(--grid); border-radius: 5px; overflow: hidden; margin: 10px 0 8px; }
   .progress-track span { display: block; height: 100%; width: 0; background: var(--s1); border-radius: 5px; transition: width 0.6s ease; }
   .progress-facts { display: flex; gap: 6px 20px; flex-wrap: wrap; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
   .progress-facts b { color: var(--ink); font-weight: 600; }
+  .seg { display: inline-flex; gap: 4px; flex-wrap: wrap; margin-bottom: 14px; }
+  .seg button { background: var(--wash); color: var(--ink); padding: 5px 12px; font-size: 12.5px; box-shadow: 0 0 0 1px var(--ring) inset; }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); box-shadow: none; }
+  .hist { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 6px 12px; align-items: center; font-variant-numeric: tabular-nums; }
+  .hist .lbl { color: var(--ink-2); font-size: 12px; text-align: right; }
+  .hist .track { height: 16px; border-radius: 0 4px 4px 0; position: relative; }
+  .hist .track span { display: block; height: 100%; background: var(--s1); border-radius: 0 4px 4px 0; min-width: 2px; }
+  .hist .track.zero span { background: none; min-width: 0; }
+  .hist .track:hover span { filter: brightness(1.15); }
+  .hist .val { font-size: 12px; }
+  .hist .val b { font-weight: 650; }
+  .hist .val span { color: var(--ink-2); margin-left: 6px; }
+  .hist-foot { color: var(--ink-2); font-size: 12px; margin-top: 12px; }
+  .note-partial { color: var(--ink-2); font-size: 12px; background: var(--wash); border-radius: 6px; padding: 6px 10px; margin: 0 0 12px; }
   form { display: flex; gap: 8px; }
   input[type=text] { flex: 1; min-width: 0; font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--grid); background: var(--page); color: var(--ink); }
   button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 0; background: var(--ink); color: var(--surface); cursor: pointer; }
@@ -94,16 +111,9 @@
   </section>
 
   <section class="card progress" id="progress" hidden>
-    <div class="progress-head">
-      <h2>Backfill progress</h2>
-      <div class="pct" id="p-pct">–</div>
-    </div>
-    <div class="progress-track" role="progressbar" aria-label="Backfill progress" aria-valuemin="0" aria-valuemax="100" id="p-bar"><span id="p-fill"></span></div>
-    <div class="progress-facts">
-      <span>Seq <b id="p-cursor">–</b> of <b id="p-tip">–</b></span>
-      <span>Rate <b id="p-rate">–</b></span>
-      <span>Done <b id="p-eta">–</b></span>
-    </div>
+    <h2>Backfill progress</h2>
+    <p class="desc">Two replays of the Jetstream archive run side by side: one for subscriptions, one for the list records themselves.</p>
+    <div id="p-rows"></div>
   </section>
 
   <section class="card">
@@ -114,6 +124,19 @@
       <button type="submit" id="lookup-btn">Count</button>
     </form>
     <div class="result" id="lookup-result" aria-live="polite"></div>
+  </section>
+
+  <section class="card">
+    <h2>Subscribers per list</h2>
+    <p class="desc">How many lists have 0 subscribers, 1, 2, 3 and so on, out of every list record on the network. Bar length is on a log scale; the numbers are exact.</p>
+    <div class="seg" role="group" aria-label="List type" id="hist-seg">
+      <button type="button" data-purpose="modlist" aria-pressed="true">Mod lists</button>
+      <button type="button" data-purpose="curatelist" aria-pressed="false">Curation lists</button>
+      <button type="button" data-purpose="all" aria-pressed="false">All lists</button>
+    </div>
+    <p class="note-partial" id="hist-partial" hidden></p>
+    <div id="hist"><div class="empty">Loading…</div></div>
+    <div class="hist-foot" id="hist-foot"></div>
   </section>
 
   <section class="card">
@@ -180,23 +203,54 @@ function fmtEta(iso) {
   return `in ~${left} (${at})`;
 }
 
-function renderProgress(s) {
-  const p = s.progress;
-  const live = s.lagSeconds !== null && s.lagSeconds < 300;
-  $("progress").hidden = live || !p;
-  if (live || !p) return;
-  const pct = p.percent ?? 0;
-  $("p-pct").textContent = p.percent == null ? "–" : (pct < 10 ? pct.toFixed(2) : pct.toFixed(1)) + "%";
-  $("p-fill").style.width = Math.max(pct, 0.5) + "%";
-  $("p-bar").setAttribute("aria-valuenow", pct.toFixed(1));
-  $("p-cursor").textContent = fmtSeq(p.cursor);
-  $("p-tip").textContent = p.tipSeq == null ? "checking…" : fmtSeq(p.tipSeq);
-  $("p-rate").textContent = p.seqPerSecond == null ? "measuring…" : fmtSeq(p.seqPerSecond) + " seq/s";
-  $("p-eta").textContent = fmtEta(p.etaAt);
+const STREAMS = [
+  { key: "blocks", title: "Subscriptions (listblock records)", pick: (s) => s },
+  { key: "lists", title: "List records", pick: (s) => s.listsStream },
+];
+const isLive = (st) => st && st.lagSeconds !== null && st.lagSeconds < 300;
+
+function progressRow(key, title) {
+  const id = "p-row-" + key;
+  let row = $(id);
+  if (row) return row;
+  row = el("div", { class: "p-row", id },
+    el("div", { class: "progress-head" }, el("h3", { text: title }), el("div", { class: "pct", "data-f": "pct", text: "–" })),
+    el("div", { class: "progress-track", role: "progressbar", "aria-label": title + " backfill", "aria-valuemin": "0", "aria-valuemax": "100", "data-f": "bar" }, el("span", { "data-f": "fill" })),
+    el("div", { class: "progress-facts" },
+      el("span", {}, "Seq ", el("b", { "data-f": "cursor", text: "–" }), " of ", el("b", { "data-f": "tip", text: "–" })),
+      el("span", {}, "Rate ", el("b", { "data-f": "rate", text: "–" })),
+      el("span", {}, "Done ", el("b", { "data-f": "eta", text: "–" }))));
+  $("p-rows").append(row);
+  return row;
 }
 
+function renderProgress(s) {
+  let any = false;
+  for (const { key, title, pick } of STREAMS) {
+    const st = pick(s);
+    const row = progressRow(key, title);
+    const p = st?.progress;
+    row.hidden = !p || isLive(st);
+    if (row.hidden) continue;
+    any = true;
+    const f = (name) => row.querySelector(`[data-f="${name}"]`);
+    const pct = p.percent ?? 0;
+    f("pct").textContent = p.percent == null ? "–" : (pct < 10 ? pct.toFixed(2) : pct.toFixed(1)) + "%";
+    f("fill").style.width = Math.max(pct, 0.5) + "%";
+    f("bar").setAttribute("aria-valuenow", pct.toFixed(1));
+    f("cursor").textContent = fmtSeq(p.cursor);
+    f("tip").textContent = p.tipSeq == null ? "checking…" : fmtSeq(p.tipSeq);
+    f("rate").textContent = p.seqPerSecond == null ? "measuring…" : fmtSeq(p.seqPerSecond) + " seq/s";
+    f("eta").textContent = fmtEta(p.etaAt);
+  }
+  $("progress").hidden = !any;
+}
+
+let lastStatus = null;
 function renderStatus(s) {
+  lastStatus = s;
   renderProgress(s);
+  renderHistNote();
   $("t-lists").textContent = fmt(s.lists);
   $("t-subs").textContent = fmt(s.subscriptions);
   if (!s.eventTime) {
@@ -277,6 +331,69 @@ if (initial) {
   $("lookup-input").value = initial;
   lookup(initial);
 }
+let dist = null;
+let purpose = "modlist";
+
+function renderHistNote() {
+  const note = $("hist-partial");
+  const s = lastStatus;
+  if (!s) return;
+  const parts = [];
+  if (!isLive(s.listsStream)) {
+    const pct = s.listsStream?.progress?.percent;
+    parts.push(`list records are still backfilling${pct != null ? ` (${pct < 10 ? pct.toFixed(2) : pct.toFixed(1)}%)` : ""}`);
+  }
+  if (!isLive(s)) parts.push("subscriptions are still backfilling");
+  note.hidden = parts.length === 0;
+  note.textContent = parts.length ? "Partial: " + parts.join("; ") + ". Lists show up as the replay reaches them, so the shape will shift until both are live." : "";
+}
+
+function renderHist() {
+  const box = $("hist");
+  const buckets = dist?.buckets?.[purpose] ?? [];
+  const total = buckets.reduce((a, b) => a + b.lists, 0);
+  box.replaceChildren();
+  if (!total) {
+    box.append(el("div", { class: "empty", text: dist ? "No list records folded yet." : "Loading…" }));
+    $("hist-foot").textContent = "";
+    return;
+  }
+  const max = Math.max(...buckets.map((b) => b.lists));
+  const scale = (n) => (n <= 0 ? 0 : (Math.log10(n + 1) / Math.log10(max + 1)) * 100);
+  const grid = el("div", { class: "hist" });
+  for (const b of buckets) {
+    const share = (b.lists / total) * 100;
+    const shareText = share === 0 ? "0%" : share < 0.01 ? "<0.01%" : share < 1 ? share.toFixed(2) + "%" : share.toFixed(1) + "%";
+    const what = b.max === null ? `${fmt(b.min)} or more subscribers` : b.min === b.max ? `${fmt(b.min)} subscriber${b.min === 1 ? "" : "s"}` : `${fmt(b.min)}–${fmt(b.max)} subscribers`;
+    const track = el("div", { class: "track" + (b.lists ? "" : " zero"), title: `${fmt(b.lists)} lists with ${what} (${shareText})` }, el("span", { style: `width:${scale(b.lists)}%` }));
+    grid.append(
+      el("div", { class: "lbl", text: b.label }),
+      track,
+      el("div", { class: "val" }, el("b", { text: fmt(b.lists) }), el("span", { text: shareText })));
+  }
+  box.append(grid);
+  $("hist-foot").textContent = `${fmt(total)} lists · subscriber count on the left · updated ${new Date(dist.generatedAt).toLocaleTimeString()}`;
+}
+
+async function loadDist() {
+  try {
+    const res = await fetch("/lists/distribution.json");
+    if (!res.ok) throw new Error(res.status);
+    dist = await res.json();
+    renderHist();
+  } catch {
+    $("hist").replaceChildren(el("div", { class: "empty error", text: "Couldn't load the distribution." }));
+  }
+}
+
+$("hist-seg").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-purpose]");
+  if (!btn) return;
+  purpose = btn.dataset.purpose;
+  for (const b of $("hist-seg").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b === btn));
+  renderHist();
+});
+
 async function loadStatus() {
   try {
     const res = await fetch("/lists/status.json");
@@ -285,7 +402,9 @@ async function loadStatus() {
 }
 
 loadTop();
+loadDist();
 setInterval(loadTop, 60_000);
+setInterval(loadDist, 5 * 60_000);
 setInterval(loadStatus, 15_000);
 </script>
 </body>

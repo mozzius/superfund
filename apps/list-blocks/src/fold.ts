@@ -1,6 +1,7 @@
 import type { BlockOp } from "./store.ts";
 
 export const LISTBLOCK = "app.bsky.graph.listblock";
+export const LIST = "app.bsky.graph.list";
 const LIST_URI = /^at:\/\/(did:[a-z]+:[a-zA-Z0-9._:%-]+)\/app\.bsky\.graph\.list\/([A-Za-z0-9._~:-]{1,512})$/;
 
 /** The subset of a Jetstream v2 event this app looks at. */
@@ -27,6 +28,15 @@ export function foldEvent(evt: StreamEvent): BlockOp | undefined {
       return { op: "delete", did: evt.did, rkey };
     }
     return { op: "put", did: evt.did, rkey, list: subject };
+  }
+  if (evt.kind === "commit" && evt.commit?.collection === LIST) {
+    const { operation, rkey } = evt.commit;
+    if (operation === "delete") return { op: "list-delete", did: evt.did, rkey };
+    const record = (evt.commit.record ?? {}) as { purpose?: unknown; name?: unknown };
+    const purpose =
+      typeof record.purpose === "string" ? (record.purpose.split("#").pop() || record.purpose).slice(0, 100) : null;
+    const name = typeof record.name === "string" ? record.name.slice(0, 200) : null;
+    return { op: "list-put", did: evt.did, rkey, purpose, name };
   }
   if (evt.kind === "account" && evt.account && !evt.account.active && evt.account.status === "deleted") {
     return { op: "drop-account", did: evt.did };

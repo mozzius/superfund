@@ -45,30 +45,21 @@ export function estimate(cursorSamples: Sample[], tipSamples: Sample[], now: num
   return { cursor, tipNow, percent, cursorRate, etaAt };
 }
 
-/**
- * Tracks how far the replay is from the live tip. The tip is the seq of the
- * first event on a fresh live connection to a busy collection (likes arrive
- * many times a second), checked every few minutes.
- */
-export function trackProgress(opts: {
-  service: string;
-  cursor: () => number | undefined;
-  signal: AbortSignal;
-}): () => Progress {
-  const jetstream = new Jetstream(opts.service);
-  const cursorSamples: Sample[] = [];
-  const tipSamples: Sample[] = [];
-  const push = (list: Sample[], seq: number) => {
-    const now = Date.now();
-    list.push({ at: now, seq });
-    while (list.length > 2 && now - list[0]!.at > WINDOW_MS) list.shift();
-  };
+const push = (list: Sample[], seq: number) => {
+  const now = Date.now();
+  list.push({ at: now, seq });
+  while (list.length > 2 && now - list[0]!.at > WINDOW_MS) list.shift();
+};
 
-  const sampleCursor = () => {
-    const seq = opts.cursor();
-    if (seq !== undefined) push(cursorSamples, seq);
-  };
-  const checkTip = async () => {
+/**
+ * Samples the live tip: the seq of the first event on a fresh live
+ * connection to a busy collection (likes arrive many times a second),
+ * checked every few minutes. Shared by every stream's progress.
+ */
+export function trackTip(opts: { service: string; signal: AbortSignal }): () => readonly Sample[] {
+  const jetstream = new Jetstream(opts.service);
+  const samples: Sample[] = [];
+  const check = async () => {
     const ac = new AbortController();
     const timeout = setTimeout(() => ac.abort(), 30_000);
     const stop = () => ac.abort();
@@ -80,7 +71,7 @@ export function trackProgress(opts: {
         raw: true,
         signal: ac.signal,
       })) {
-        push(tipSamples, evt.seq);
+        push(samples, evt.seq);
         break;
       }
     } catch (err) {
@@ -90,23 +81,35 @@ export function trackProgress(opts: {
       opts.signal.removeEventListener("abort", stop);
     }
   };
+  void check();
+  const timer = setInterval(() => void check(), TIP_REFRESH_MS);
+  timer.unref();
+  opts.signal.addEventListener("abort", () => clearInterval(timer));
+  return () => samples;
+}
 
-  sampleCursor();
-  void checkTip();
-  const cursorTimer = setInterval(sampleCursor, 60_000);
-  const tipTimer = setInterval(() => void checkTip(), TIP_REFRESH_MS);
-  cursorTimer.unref();
-  tipTimer.unref();
-  opts.signal.addEventListener("abort", () => {
-    clearInterval(cursorTimer);
-    clearInterval(tipTimer);
-  });
+/** How far one stream's replay is from the live tip, and when it should catch up. */
+export function trackProgress(opts: {
+  tip: () => readonly Sample[];
+  cursor: () => number | undefined;
+  signal: AbortSignal;
+}): () => Progress {
+  const cursorSamples: Sample[] = [];
+  const sample = () => {
+    const seq = opts.cursor();
+    if (seq !== undefined) push(cursorSamples, seq);
+  };
+  sample();
+  const timer = setInterval(sample, 60_000);
+  timer.unref();
+  opts.signal.addEventListener("abort", () => clearInterval(timer));
 
   return () => {
     // Use the live cursor as the newest sample, without storing it.
     const live = opts.cursor();
     const samples = live !== undefined ? [...cursorSamples, { at: Date.now(), seq: live }] : cursorSamples;
-    const e = estimate(samples, tipSamples, Date.now());
+    const tipSamples = opts.tip();
+    const e = estimate(samples, [...tipSamples], Date.now());
     const tip = tipSamples.at(-1);
     return {
       cursor: e.cursor,

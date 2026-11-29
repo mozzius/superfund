@@ -2,12 +2,29 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-/** One change folded from the Jetstream stream. */
+/**
+ * Two independent replays write here, each with its own cursor: "blocks"
+ * (app.bsky.graph.listblock) and "lists" (app.bsky.graph.list). They sit at
+ * different points in the archive, so an account drop only clears the
+ * records of the stream it came from.
+ */
+export type Stream = "blocks" | "lists";
+
+/** One change folded from a Jetstream stream. */
 export type BlockOp =
   | { op: "put"; did: string; rkey: string; list: string }
   | { op: "delete"; did: string; rkey: string }
-  /** Account deleted, or a sync divergence marker: all of its records go. */
+  | { op: "list-put"; did: string; rkey: string; purpose: string | null; name: string | null }
+  | { op: "list-delete"; did: string; rkey: string }
+  /** Account deleted, or a sync divergence marker: all of its records in this stream go. */
   | { op: "drop-account"; did: string };
+
+/** How many lists have exactly `subscribers` subscribers, per list purpose. */
+export interface SubscriberCountRow {
+  purpose: string;
+  subscribers: number;
+  lists: number;
+}
 
 export interface ListMeta {
   uri: string;
@@ -29,8 +46,13 @@ export interface TopList {
   subscribers: number;
 }
 
-const CURSOR_KEY = "jetstream_seq";
-const EVENT_TIME_KEY = "jetstream_event_time";
+// The blocks stream keeps the keys it had before the lists stream existed.
+const CURSOR_KEYS: Record<Stream, string> = { blocks: "jetstream_seq", lists: "lists_seq" };
+const EVENT_TIME_KEYS: Record<Stream, string> = {
+  blocks: "jetstream_event_time",
+  lists: "lists_event_time",
+};
+const listUri = (did: string, rkey: string) => `at://${did}/app.bsky.graph.list/${rkey}`;
 
 /**
  * Every app.bsky.graph.listblock record on the network, keyed by (did, rkey),
@@ -53,6 +75,10 @@ export class ListBlockStore {
   readonly #upsertMeta;
   readonly #getKv;
   readonly #setKv;
+  readonly #upsertList;
+  readonly #deleteList;
+  readonly #deleteAccountLists;
+  readonly #listCount;
 
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -90,6 +116,15 @@ export class ListBlockStore {
         fetched_at INTEGER NOT NULL
       ) WITHOUT ROWID;
 
+      -- Every list record: purpose is the part after '#' (modlist, curatelist, ...).
+      CREATE TABLE IF NOT EXISTS lists (
+        uri TEXT PRIMARY KEY,
+        did TEXT NOT NULL,
+        purpose TEXT,
+        name TEXT
+      ) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS lists_did ON lists (did);
+
       CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
     `);
 
@@ -120,37 +155,58 @@ export class ListBlockStore {
         creator_name = excluded.creator_name, item_count = excluded.item_count,
         fetched_at = excluded.fetched_at
     `);
+    this.#upsertList = this.#db.prepare(
+      "INSERT INTO lists (uri, did, purpose, name) VALUES (?, ?, ?, ?) ON CONFLICT (uri) DO UPDATE SET purpose = excluded.purpose, name = excluded.name",
+    );
+    this.#deleteList = this.#db.prepare("DELETE FROM lists WHERE uri = ?");
+    this.#deleteAccountLists = this.#db.prepare("DELETE FROM lists WHERE did = ?");
+    this.#listCount = this.#db.prepare("SELECT COUNT(*) AS n FROM lists");
     this.#getKv = this.#db.prepare("SELECT value FROM kv WHERE key = ?");
     this.#setKv = this.#db.prepare(
       "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
     );
   }
 
-  /** Last folded Jetstream v2 seq; replay resumes after it. */
-  cursor(): number | undefined {
-    const value = Number(this.#kv(CURSOR_KEY));
+  /** Last folded Jetstream v2 seq for a stream; its replay resumes after it. */
+  cursor(stream: Stream = "blocks"): number | undefined {
+    const value = Number(this.#kv(CURSOR_KEYS[stream]));
     return Number.isFinite(value) && value > 0 ? value : undefined;
   }
 
-  /** Wire time of the last folded event: how far the backfill has got. */
-  lastEventTime(): string | undefined {
-    return this.#kv(EVENT_TIME_KEY);
+  /** Wire time of a stream's last folded event: how far its backfill has got. */
+  lastEventTime(stream: Stream = "blocks"): string | undefined {
+    return this.#kv(EVENT_TIME_KEYS[stream]);
   }
 
   /**
    * Folds a batch in order and moves the cursor past it in one transaction,
    * so a crash never leaves the data and the cursor disagreeing.
    */
-  apply(ops: readonly BlockOp[], seq: number, eventTime?: string): void {
+  apply(ops: readonly BlockOp[], seq: number, eventTime?: string, stream: Stream = "blocks"): void {
     this.#db.exec("BEGIN");
     try {
       for (const op of ops) {
-        if (op.op === "put") this.#put(op.did, op.rkey, op.list);
-        else if (op.op === "delete") this.#delete(op.did, op.rkey);
-        else this.#dropAccount(op.did);
+        switch (op.op) {
+          case "put":
+            this.#put(op.did, op.rkey, op.list);
+            break;
+          case "delete":
+            this.#delete(op.did, op.rkey);
+            break;
+          case "list-put":
+            this.#upsertList.run(listUri(op.did, op.rkey), op.did, op.purpose, op.name);
+            break;
+          case "list-delete":
+            this.#deleteList.run(listUri(op.did, op.rkey));
+            break;
+          case "drop-account":
+            if (stream === "blocks") this.#dropAccount(op.did);
+            else this.#deleteAccountLists.run(op.did);
+            break;
+        }
       }
-      this.#setKv.run(CURSOR_KEY, String(seq));
-      if (eventTime) this.#setKv.run(EVENT_TIME_KEY, eventTime);
+      this.#setKv.run(CURSOR_KEYS[stream], String(seq));
+      if (eventTime) this.#setKv.run(EVENT_TIME_KEYS[stream], eventTime);
       this.#db.exec("COMMIT");
     } catch (err) {
       this.#db.exec("ROLLBACK");
@@ -176,6 +232,30 @@ export class ListBlockStore {
       .prepare("SELECT COUNT(*) AS lists, COALESCE(SUM(subscribers), 0) AS subscriptions FROM list_counts")
       .get() as { lists: number; subscriptions: number };
     return { lists: row.lists, subscriptions: row.subscriptions };
+  }
+
+  /** Lists we hold a record for. */
+  listCount(): number {
+    return (this.#listCount.get() as { n: number }).n;
+  }
+
+  /**
+   * For every list record: how many lists have each exact subscriber count,
+   * per purpose. Lists nobody subscribes to come out as 0. A full scan of
+   * the lists table, so callers should cache it.
+   */
+  subscriberCounts(): SubscriberCountRow[] {
+    const rows = this.#db
+      .prepare(`
+        SELECT COALESCE(l.purpose, 'unknown') AS purpose,
+               COALESCE(c.subscribers, 0) AS subscribers,
+               COUNT(*) AS lists
+        FROM lists l
+        LEFT JOIN list_counts c ON c.list = l.uri
+        GROUP BY 1, 2
+      `)
+      .all() as unknown as SubscriberCountRow[];
+    return rows.map((r) => ({ purpose: r.purpose, subscribers: r.subscribers, lists: r.lists }));
   }
 
   meta(uri: string): ListMeta | undefined {

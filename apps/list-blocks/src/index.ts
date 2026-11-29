@@ -1,13 +1,14 @@
 /**
  * Mirrors every app.bsky.graph.listblock record (someone subscribing to a
- * moderation list as a block list) into SQLite and serves /lists: the most
- * subscribed lists, and a subscriber count for any list you paste in.
+ * moderation list as a block list), and every app.bsky.graph.list record,
+ * into SQLite and serves /lists: the most subscribed lists, a subscriber
+ * count for any list you paste in, and how subscribers spread across lists.
  */
 import { AppView } from "./appview.ts";
 import { startIngest } from "./ingest.ts";
-import { trackProgress } from "./progress.ts";
+import { trackProgress, trackTip } from "./progress.ts";
 import { createListsServer } from "./server.ts";
-import { ListBlockStore } from "./store.ts";
+import { ListBlockStore, type Stream } from "./store.ts";
 
 const volumePath = process.env.RAILWAY_VOLUME_MOUNT_PATH;
 const dbPath =
@@ -20,17 +21,29 @@ if (!apiKey) {
 }
 
 const store = new ListBlockStore(dbPath);
-console.log(`store ready path=${dbPath} cursor=${store.cursor() ?? "none"}`);
+console.log(
+  `store ready path=${dbPath} blocks=${store.cursor("blocks") ?? "none"} lists=${store.cursor("lists") ?? "none"}`,
+);
 
 const abort = new AbortController();
-const stats = startIngest({ store, service, apiKey, signal: abort.signal });
-const progress = trackProgress({ service, cursor: () => store.cursor(), signal: abort.signal });
+const tip = trackTip({ service, signal: abort.signal });
+const STREAMS: Stream[] = ["blocks", "lists"];
+// Two replays, each with its own cursor; "lists" was added later and
+// starts from the beginning of the archive on its first run.
+const streams = Object.fromEntries(
+  STREAMS.map((stream) => [
+    stream,
+    {
+      stats: startIngest({ store, service, apiKey, stream, signal: abort.signal }),
+      progress: trackProgress({ tip, cursor: () => store.cursor(stream), signal: abort.signal }),
+    },
+  ]),
+) as Record<Stream, { stats: ReturnType<typeof startIngest>; progress: ReturnType<typeof trackProgress> }>;
 
 const server = createListsServer({
   store,
   appview: new AppView(process.env.APPVIEW_URL ?? "https://public.api.bsky.app", 5),
-  stats,
-  progress,
+  streams,
   apiKey: process.env.INTERNAL_API_KEY || undefined,
 });
 // "::" so Railway's private (IPv6) network can reach it.
@@ -38,13 +51,16 @@ server.listen(port, process.env.HOST ?? "::", () => console.log(`list-blocks lis
 
 const heartbeat = setInterval(() => {
   const mem = process.memoryUsage();
-  const p = progress();
-  console.log(
-    `[heartbeat] rss=${(mem.rss / 1048576).toFixed(0)}MB events=${stats.events} puts=${stats.puts} ` +
-      `deletes=${stats.deletes} drops=${stats.accountDrops} seq=${store.cursor() ?? 0} ` +
-      `at=${store.lastEventTime() ?? "-"} tip=${p.tipSeq ?? "-"} pct=${p.percent ?? "-"} ` +
-      `rate=${p.seqPerSecond ?? "-"}/s eta=${p.etaAt ?? "-"}`,
-  );
+  for (const stream of STREAMS) {
+    const { stats } = streams[stream];
+    const p = streams[stream].progress();
+    console.log(
+      `[heartbeat:${stream}] rss=${(mem.rss / 1048576).toFixed(0)}MB events=${stats.events} puts=${stats.puts} ` +
+        `deletes=${stats.deletes} drops=${stats.accountDrops} seq=${store.cursor(stream) ?? 0} ` +
+        `at=${store.lastEventTime(stream) ?? "-"} tip=${p.tipSeq ?? "-"} pct=${p.percent ?? "-"} ` +
+        `rate=${p.seqPerSecond ?? "-"}/s eta=${p.etaAt ?? "-"}`,
+    );
+  }
 }, 60_000);
 heartbeat.unref();
 

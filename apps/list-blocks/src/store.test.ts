@@ -162,7 +162,10 @@ test("bucketize groups exact counts into growing buckets", async () => {
   ]);
   assert.deepEqual(
     b.modlist!.map((x) => [x.label, x.lists]),
-    [["0", 50], ["1", 7], ["2", 0], ["3–4", 3], ["5–9", 0], ["10–19", 0], ["20–49", 0], ["50–99", 0], ["100–199", 1]],
+    [
+      ["0", 50], ["1", 7], ["2", 0], ["3", 2], ["4", 1], ["5", 0], ["6", 0], ["7", 0], ["8", 0], ["9", 0],
+      ["10", 0], ["11–19", 0], ["20–49", 0], ["50–99", 0], ["100–199", 1],
+    ],
   );
   assert.equal(b.curatelist!.at(-1)!.label, "100,000+");
   assert.equal(b.curatelist!.at(-1)!.lists, 1);

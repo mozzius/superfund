@@ -1,8 +1,9 @@
 import type { SubscriberCountRow } from "./store.ts";
 
-/** Lower bounds of the subscriber-count buckets: 0, 1, 2, then a 1–2–5 series. */
+/** Lower bounds of the subscriber-count buckets: 0 to 10 one by one, then 11–19 and a 1–2–5 series. */
 export const BUCKET_EDGES = [
-  0, 1, 2, 3, 5, 10, 20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000,
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000,
+  50_000, 100_000,
 ];
 
 export interface Bucket {

@@ -94,9 +94,13 @@ export default defineRailway(() => {
     start: "pnpm -F list-blocks start",
     healthcheck: "/health",
     healthcheckTimeout: 120,
+    // At 750MB it was OOM-killed every ~4h while node's RSS sat at ~300MB
+    // (cgroup memory counts page cache over list-blocks.db), and the default
+    // 10 retries ran out, leaving it down for 12 days in Dec 2026.
     deploy: {
       restartPolicyType: "ON_FAILURE",
-      limitOverride: { containers: { memoryBytes: 750_000_000 } },
+      restartPolicyMaxRetries: 100,
+      limitOverride: { containers: { memoryBytes: 1_500_000_000 } },
     },
     replicas: { [region]: 1 },
     volumeMounts: { "/data": listBlocksVolume },
